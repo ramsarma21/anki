@@ -233,6 +233,7 @@ import anki.backend_pb2
 import anki.card_rendering_pb2
 import anki.cards_pb2
 import anki.collection_pb2
+import anki.confidence_pb2
 import anki.config_pb2
 import anki.deck_config_pb2
 import anki.decks_pb2

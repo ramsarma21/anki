@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import random
 import re
@@ -10,13 +11,14 @@ from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import partial
-from typing import Any, Literal, Match, Union, cast
+from typing import Any, Literal, Match, cast
 
 import aqt
 import aqt.browser
 import aqt.operations
 from anki.cards import Card, CardId
 from anki.collection import Config, OpChanges, OpChangesWithCount
+from anki.confidence import confidence_to_ease
 from anki.lang import with_collapsed_whitespace
 from anki.scheduler.base import ScheduleCardsAsNew
 from anki.scheduler.v3 import (
@@ -52,7 +54,6 @@ from aqt.theme import theme_manager
 from aqt.toolbar import BottomBar
 from aqt.utils import (
     askUserDialog,
-    downArrow,
     qtMenuShortcutWorkaround,
     show_warning,
     tooltip,
@@ -199,6 +200,11 @@ class Reviewer:
         gui_hooks.reviewer_will_end()
         self.card = None
         self.auto_advance_enabled = False
+        # Clear the live study counts from the top toolbar when leaving review.
+        try:
+            self.mw.toolbar.web.eval("if(window.ccSetCounts)ccSetCounts('');")
+        except Exception:
+            pass
 
     def refresh_if_needed(self) -> None:
         if self._refresh_needed is RefreshNeeded.QUEUES:
@@ -332,6 +338,7 @@ class Reviewer:
         if self.mw.pm.video_driver() == VideoDriver.Software:
             fade = "<script>qFade=0;</script>"
         return f"""
+<style>{_REVIEWER_CARD_CSS}</style>
 <div id="_mark" hidden>&#x2605;</div>
 <div id="_flag" hidden>&#x2691;</div>
 {fade}
@@ -401,6 +408,7 @@ class Reviewer:
         self._update_flag_icon()
         self._update_mark_icon()
         self._showAnswerButton()
+        self._update_toolbar_counts()
         self.mw.web.setFocus()
         # user hook
         gui_hooks.reviewer_did_show_question(c)
@@ -530,6 +538,17 @@ class Reviewer:
     # Answering a card
     ############################################################
 
+    def _answer_with_confidence(self, value: int) -> None:
+        """Answer using a 1-10 confidence rating (the reviewer's primary input).
+
+        The 1-10 self-report is the confidence channel; it is quantized to an
+        FSRS grade so normal scheduling proceeds. Confidence is self-report only
+        — no answer time or keystroke activity is collected.
+        """
+        value = max(1, min(10, int(value)))
+        ease = cast(Literal[1, 2, 3, 4], confidence_to_ease(value))
+        self._answerCard(ease)
+
     def _answerCard(self, ease: Literal[1, 2, 3, 4]) -> None:
         "Reschedule card and show next."
         if self.mw.state != "review":
@@ -567,8 +586,9 @@ class Reviewer:
     def _after_answering(self, ease: Literal[1, 2, 3, 4]) -> None:
         gui_hooks.reviewer_did_answer_card(self, self.card, ease)
         self._answeredIds.append(self.card.id)
-        if not self.check_timebox():
-            self.nextCard()
+        if self.check_timebox():
+            return
+        self.nextCard()
 
     # Handlers
     ############################################################
@@ -665,21 +685,29 @@ class Reviewer:
             )
 
     def _onAnswerButton(self, val: str) -> None:
-        # button selected?
-        if val and val in "1234":
-            val2: Literal[1, 2, 3, 4] = int(val)  # type: ignore
-            self._answerCard(val2)
+        # A confidence button (1-10) selected? Otherwise use a neutral default.
+        try:
+            value = int(val)
+        except (TypeError, ValueError):
+            value = 0
+        if 1 <= value <= 10:
+            self._answer_with_confidence(value)
         else:
-            self._answerCard(self._defaultEase())
+            self._answer_with_confidence(6)
 
     def _linkHandler(self, url: str) -> None:
         if url == "ans":
             self._getTypedAnswer()
+        elif url.startswith("conf:"):
+            self._answer_with_confidence(int(url[5:]))
         elif url.startswith("ease"):
             val: Literal[1, 2, 3, 4] = int(url[4:])  # type: ignore
             self._answerCard(val)
         elif url == "edit":
             self.mw.onEditCurrent()
+        elif url == "back":
+            # "Go back" = undo the last answer, returning to the previous card.
+            self.mw.undo()
         elif url == "more":
             self.showContextMenu()
         elif url.startswith("play:"):
@@ -810,42 +838,33 @@ class Reviewer:
     ##########################################################################
 
     def _bottomHTML(self) -> str:
-        return """
-<center id=outer>
-<table id=innertable width=100%% cellspacing=0 cellpadding=0>
-<tr>
-<td align=start valign=top class=stat>
-<button title="%(editkey)s" onclick="pycmd('edit');">%(edit)s</button></td>
-<td align=center valign=top id=middle>
-</td>
-<td align=end valign=top class=stat>
-<button title="%(morekey)s" onclick="pycmd('more');">
-%(more)s %(downArrow)s
-<span id=time class=stattxt></span>
-</button>
-</td>
-</tr>
-</table>
-</center>
+        edit = tr.studying_edit()
+        editkey = tr.actions_shortcut_key(val="E")
+        secs = self.card.time_taken() // 1000
+        back = tr.actions_shortcut_key(val="U")
+        return f"""
+<style>{_BOTTOM_BAR_CSS}</style>
+<div id=outer>
+<div class="cc-bot-left">
+<button class="cc-bot-back" title="{back}" onclick="pycmd('back');">&larr; Back</button>
+<button class="cc-bot-edit" title="{editkey}" onclick="pycmd('edit');">{edit}</button>
+</div>
+<div id=middle></div>
+<span id=time class=stattxt style="display:none"></span>
+</div>
 <script>
-time = %(time)d;
+time = {secs};
 timerStopped = false;
 </script>
-""" % dict(
-            edit=tr.studying_edit(),
-            editkey=tr.actions_shortcut_key(val="E"),
-            more=tr.studying_more(),
-            morekey=tr.actions_shortcut_key(val="M"),
-            downArrow=downArrow(),
-            time=self.card.time_taken() // 1000,
-        )
+"""
 
     def _showAnswerButton(self) -> None:
+        # The remaining new/learning/due counts now live in the top toolbar
+        # (see _update_toolbar_counts); the bottom bar stays uncluttered.
         middle = """
-<button title="{}" id="ansbut" onclick='pycmd("ans");'>{}<span class=stattxt>{}</span></button>""".format(
+<button title="{}" id="ansbut" onclick='pycmd("ans");'>{}</button>""".format(
             tr.actions_shortcut_key(val=tr.studying_space()),
             tr.studying_show_answer(),
-            self._remaining(),
         )
         # wrap it in a table so it has the same top margin as the ease buttons
         middle = (
@@ -868,20 +887,30 @@ timerStopped = false;
             f"showAnswer({json.dumps(middle)}, {json.dumps(conf['stopTimerOnAnswer'])});"
         )
 
-    def _remaining(self) -> str:
+    def _update_toolbar_counts(self) -> None:
+        """Push the live study counts (new / learning / due) into the top
+        toolbar's right side, colour-coded, with the active queue highlighted."""
         if not self.mw.col.conf["dueCounts"]:
-            return ""
-
-        counts: list[int | str]
-        idx, counts_ = self._v3.counts()
-        counts = cast(list[Union[int, str]], counts_)
-        counts[idx] = f"<u>{counts[idx]}</u>"
-
-        return f"""
-<span class=new-count>{counts[0]}</span> +
-<span class=learn-count>{counts[1]}</span> +
-<span class=review-count>{counts[2]}</span>
-"""
+            counts_html = ""
+        else:
+            idx, counts = self._v3.counts()
+            labels = ("new", "learning", "due")
+            classes = ("cc-cnt-new", "cc-cnt-learn", "cc-cnt-due")
+            parts = [
+                (
+                    f'<span class="cc-cnt {classes[i]}'
+                    f'{" active" if i == idx else ""}">'
+                    f"<b>{counts[i]}</b><small>{labels[i]}</small></span>"
+                )
+                for i in range(3)
+            ]
+            counts_html = "".join(parts)
+        try:
+            self.mw.toolbar.web.eval(
+                f"if(window.ccSetCounts)ccSetCounts({json.dumps(counts_html)});"
+            )
+        except Exception:
+            pass
 
     def _defaultEase(self) -> Literal[2, 3]:
         return 3
@@ -912,38 +941,65 @@ timerStopped = false;
         return buttons_tuple
 
     def _answerButtons(self) -> str:
-        default = self._defaultEase()
-
+        # False Confidence Fix (Step 1 MVP): the reviewer collects a 1-5
+        # self-reported confidence instead of the 4 ease buttons. Five options
+        # are used because people can't meaningfully resolve a 1-10 scale. Each
+        # choice maps to a 1-10 value (choice * 2) that we store/compare against
+        # the system's behavioral estimate; that value is quantized to an FSRS
+        # grade (confidence_to_ease) only so scheduling proceeds unchanged.
         assert isinstance(self.mw.col.sched, V3Scheduler)
         labels = self.mw.col.sched.describe_next_states(self._v3.states)
+        grade_names = {
+            1: tr.studying_again(),
+            2: tr.studying_hard(),
+            3: tr.studying_good(),
+            4: tr.studying_easy(),
+        }
+        # A single axis: confidence in your own recall (not "ease"). The mapped
+        # 1-10 value is shown subtly so power users learn the scale.
+        choice_labels = {
+            1: "Guess",
+            2: "Unsure",
+            3: "Fairly sure",
+            4: "Confident",
+            5: "Certain",
+        }
 
-        def but(i: int, label: str) -> str:
-            if i == default:
-                extra = """id="defease" """
-            else:
-                extra = ""
-            due = self._buttonTime(i, v3_labels=labels)
-            key = (
-                tr.actions_shortcut_key(val=aqt.mw.pm.get_answer_key(i))
-                if aqt.mw.pm.get_answer_key(i)
-                else ""
+        def but(choice: int) -> str:
+            reported = choice * 2  # 1-5 choice -> 1-10 self-report.
+            ease = confidence_to_ease(reported)
+            # Tooltip keeps the FSRS grade + interval for power users, but the
+            # visible label is confidence-only.
+            title = (
+                f"{choice_labels[choice]} · {reported}/10 · {grade_names.get(ease, '')}"
             )
-            return """
-<td align=center><button %s title="%s" data-ease="%s" onclick='pycmd("ease%d");'>\
-%s%s</button></td>""" % (
-                extra,
-                key,
-                i,
-                i,
-                label,
-                due,
+            if self.mw.col.conf["estTimes"] and ease - 1 < len(labels):
+                title = f"{title} · {labels[ease - 1]}"
+            # data-ease carries the 1-10 value so spacebar (selectedAnswerButton)
+            # answers with the focused choice; #defease is the neutral default.
+            extra = 'id="defease" ' if choice == 3 else ""
+            # A small gauge that fills 20%->100% left-to-right encodes "how sure"
+            # at a glance, using the single brand accent (no rainbow).
+            fill = choice * 20
+            return (
+                f'<button {extra}class="conf-btn" title="{html.escape(title)}" '
+                f'data-ease="{reported}" onclick=\'pycmd("conf:{reported}");\'>'
+                f'<span class="conf-label">{html.escape(choice_labels[choice])}</span>'
+                f'<span class="conf-num">{reported}/10</span>'
+                f'<span class="conf-gauge"><span style="width:{fill}%"></span></span>'
+                "</button>"
             )
 
-        buf = "<center><table cellpadding=0 cellspacing=0><tr>"
-        for ease, label in self._answerButtonList():
-            buf += but(ease, label)
-        buf += "</tr></table>"
-        return buf
+        buttons = "".join(but(choice) for choice in range(1, 6))
+        return (
+            f"<style>{_CONF_BUTTONS_CSS}</style>"
+            "<center>"
+            '<div class="conf-wrap">'
+            '<div class="conf-prompt">How sure were you of your recall?</div>'
+            f'<div class="conf-seg">{buttons}</div>'
+            "</div>"
+            "</center>"
+        )
 
     def _buttonTime(self, i: int, v3_labels: Sequence[str]) -> str:
         if self.mw.col.conf["estTimes"]:
@@ -1243,4 +1299,89 @@ RUN_STATE_MUTATION = """
 anki.mutateNextCardStates('{key}', async (states, customData, ctx) => {{
     {js}
     }}).finally(() => bridgeCommand('statesMutated'));
+"""
+
+# Confidence buttons (rendered in the bottom bar). One accent, no rainbow; a
+# consistent confidence axis with the mapped 1-10 value shown subtly.
+# The reviewer's answer bar chrome. Neutralises Anki's default bottom-toolbar
+# look (hard border, boxy OS buttons) so the bar blends with the page and
+# matches the MeerCAT nav: soft top divider, a subtle "Edit" pill, and a gold
+# "Show answer" CTA.
+_BOTTOM_BAR_CSS = """
+:root{--don-gold:#e8b923;}
+body{margin:0;padding:0;
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
+/* 3-column grid keeps Show Answer / the confidence control truly centered on the
+   full width (equal 1fr side columns) whether the window is narrow or wide. */
+#outer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;
+  border-top:1px solid color-mix(in srgb,currentColor 9%,transparent) !important;
+  padding:12px 18px 32px;-webkit-user-select:none;}
+.nightMode #outer{border-top-color:color-mix(in srgb,#ffffff 10%,transparent) !important;}
+.cc-bot-left{justify-self:start;display:flex;align-items:center;gap:8px;}
+#middle{justify-self:center;min-width:0;}
+#time{justify-self:end;}
+.cc-bot-edit,.cc-bot-back{min-width:0 !important;margin:0 !important;
+  position:static !important;
+  background:transparent;border:1px solid color-mix(in srgb,currentColor 18%,transparent);
+  color:inherit;border-radius:10px;padding:8px 15px;font-weight:600;font-size:.9em;
+  cursor:pointer;opacity:.8;transition:background .12s,opacity .12s;}
+.cc-bot-edit:hover,.cc-bot-back:hover{opacity:1;
+  background:color-mix(in srgb,currentColor 10%,transparent);}
+#ansbut{min-width:240px !important;margin:0 !important;position:static !important;
+  background:var(--don-gold);color:#3a2d00;border:0;border-radius:13px;
+  padding:13px 26px;font-weight:800;font-size:1.03em;cursor:pointer;
+  box-shadow:0 3px 12px color-mix(in srgb,var(--don-gold) 45%,transparent);
+  transition:filter .12s,transform .06s;}
+#ansbut:hover{filter:brightness(1.05);}
+#ansbut:active{transform:translateY(1px);}
+#time{opacity:.55;font-weight:600;}
+"""
+
+# The confidence selector, redesigned as a single rounded segmented control
+# (matching the nav's rounded, gold-accented style). Each segment shows the
+# label, its subtle 1-10 value, and a little gauge that fills left-to-right so
+# "more sure" reads at a glance -- one accent colour, no rainbow.
+_CONF_BUTTONS_CSS = """
+.conf-wrap{display:inline-flex;flex-direction:column;align-items:center;gap:9px;
+  max-width:100%;box-sizing:border-box;padding:0 10px;
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
+.conf-prompt{opacity:.6;font-size:.85em;font-weight:600;letter-spacing:.01em;}
+.conf-seg{display:flex;flex-wrap:nowrap;justify-content:center;gap:5px;padding:5px;
+  border-radius:16px;max-width:100%;box-sizing:border-box;
+  background:color-mix(in srgb,currentColor 5%,transparent);
+  border:1px solid color-mix(in srgb,currentColor 11%,transparent);}
+.conf-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:4px;min-width:82px;margin:0 !important;position:static !important;
+  padding:9px 12px 8px;border-radius:12px;cursor:pointer;border:0;background:transparent;
+  color:inherit;font:inherit;line-height:1.1;white-space:nowrap;
+  transition:background .12s,transform .06s,box-shadow .12s;}
+/* Narrow window ("not tabbed in"): drop the x/10 numbers and shrink the
+   segments so all five options always fit on one row instead of being clipped. */
+@media (max-width:600px){
+  .conf-num{display:none;}
+  .conf-seg{gap:3px;}
+  .conf-btn{min-width:58px;padding:8px 8px 7px;}
+}
+.conf-btn:hover{background:color-mix(in srgb,var(--don-gold,#e8b923) 16%,transparent);}
+.conf-btn:active{transform:translateY(1px);}
+.conf-btn:focus,.conf-btn#defease{outline:none;
+  background:color-mix(in srgb,var(--don-gold,#e8b923) 20%,transparent);
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--don-gold,#e8b923) 55%,transparent);}
+.conf-label{font-weight:700;font-size:.93em;}
+.conf-num{opacity:.5;font-size:.71em;font-weight:600;letter-spacing:.02em;}
+.conf-gauge{width:100%;height:4px;border-radius:999px;margin-top:1px;overflow:hidden;
+  background:color-mix(in srgb,currentColor 14%,transparent);}
+.conf-gauge>span{display:block;height:100%;border-radius:999px;
+  background:var(--don-gold,#e8b923);}
+"""
+
+# Reviewer card surface + the quiet reveal-time signals. Kept minimal so it does
+# not fight per-note styling: comfortable measure, spacing, and a soft card.
+_REVIEWER_CARD_CSS = """
+#qa{max-width:720px;margin-left:auto;margin-right:auto;line-height:1.6;
+  font-size:1.05em;-webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;}
+#qa img{max-width:100%;height:auto;border-radius:8px;}
+hr#answer{border:0;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);
+  margin:22px auto;max-width:720px;}
 """

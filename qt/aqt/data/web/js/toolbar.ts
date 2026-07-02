@@ -13,6 +13,10 @@ enum SyncState {
 
 function updateSyncColor(state: SyncState) {
     const elem = document.getElementById("sync");
+    // The sync link was removed from the simplified toolbar; nothing to colour.
+    if (!elem) {
+        return;
+    }
     switch (state) {
         case SyncState.NoChanges:
             elem.classList.remove("full-sync", "normal-sync");

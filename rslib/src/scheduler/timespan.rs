@@ -71,6 +71,9 @@ pub(crate) enum TimespanUnit {
 }
 
 impl TimespanUnit {
+    // Retained for callers/tests and API completeness; the studied-today string
+    // no longer interpolates the unit, so it can be unused in this crate.
+    #[allow(dead_code)]
     pub fn as_str(self) -> &'static str {
         match self {
             TimespanUnit::Seconds => "seconds",

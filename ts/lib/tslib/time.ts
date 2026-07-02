@@ -91,15 +91,7 @@ export function naturalWholeUnit(secs: number): TimespanUnit {
 export function studiedToday(cards: number, secs: number): string {
     const unit = Math.min(naturalUnit(secs), TimespanUnit.Minutes);
     const amount = unitAmount(unit, secs);
-    const name = unitName(unit);
-
-    let secsPer = 0;
-    if (cards > 0) {
-        secsPer = secs / cards;
-    }
     return tr.statisticsStudiedToday({
-        unit: name,
-        secsPerCard: secsPer,
         cards,
         amount,
     });

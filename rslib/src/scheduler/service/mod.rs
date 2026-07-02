@@ -1457,10 +1457,9 @@ mod tests {
 
         let msg = SchedulerService::studied_today(&mut col).unwrap().val;
 
-        assert_eq!(
-            msg.replace('\n', " "),
-            "Studied 0 cards in 0 seconds today (0s/card)"
-        );
+        // Answer-duration stats are intentionally no longer surfaced, so the
+        // message shows only the card count.
+        assert_eq!(msg.replace('\n', " "), "Studied 0 cards today");
     }
 
     #[test]
@@ -1477,11 +1476,9 @@ mod tests {
         .unwrap()
         .val;
 
-        // template_only i18n renders a deterministic, English summary string.
-        assert_eq!(
-            msg.replace('\n', " "),
-            "Studied 3 cards in 13 seconds today (4.33s/card)"
-        );
+        // template_only i18n renders a deterministic, English summary string;
+        // the time portion is intentionally omitted now.
+        assert_eq!(msg.replace('\n', " "), "Studied 3 cards today");
     }
 
     #[test]

@@ -108,16 +108,28 @@ class DeckBrowser:
         else:
             cmd = url
             arg = ""
-        if cmd == "open":
+        if cmd == "dashboard":
+            self.mw.moveToState("dashboard")
+        elif cmd == "nav":
+            self.mw.dashboard.view = arg or "home"
+            self.mw.moveToState("dashboard")
+        elif cmd == "study":
+            self.mw.onOverview()
+        elif cmd == "decks":
+            self.refresh()
+        elif cmd == "addcard":
+            self.mw.onAddCard()
+        elif cmd == "theme":
+            from aqt.dashboard import toggle_theme
+
+            toggle_theme(self.mw)
+            self.refresh()
+        elif cmd == "open":
             self.set_current_deck(DeckId(int(arg)))
         elif cmd == "opts":
             self._showOptions(arg)
-        elif cmd == "shared":
-            self._onShared()
         elif cmd == "import":
             self.mw.onImport()
-        elif cmd == "create":
-            self._on_create()
         elif cmd == "drag":
             source, target = arg.split(",")
             self._handle_drag_and_drop(DeckId(int(source)), DeckId(int(target or 0)))
@@ -181,13 +193,16 @@ class DeckBrowser:
     def __renderPage(self, offset: int | None) -> None:
         data = self._render_data
         content = DeckBrowserContent(
-            tree=self._renderDeckTree(data.tree),
+            tree=self._render_topic_grid(data.tree),
             stats=self._renderStats(),
         )
         gui_hooks.deck_browser_will_render_content(self, content)
         self.web.stdHtml(
-            self._v1_upgrade_message(data.sched_upgrade_required)
-            + self._body % content.__dict__,
+            self._nav_html()
+            + self._command_center_banner()
+            + self._v1_upgrade_message(data.sched_upgrade_required)
+            + content.tree
+            + f"<div class='dt-studied'>{content.stats}</div>",
             css=["css/deckbrowser.css"],
             js=[
                 "js/vendor/jquery.min.js",
@@ -204,14 +219,168 @@ class DeckBrowser:
     def _scrollToOffset(self, offset: int) -> None:
         self.web.eval("window.scrollTo(0, %d, 'instant');" % offset)
 
+    # Command center banner
+    ##########################################################################
+
+    _CC_CSS = """
+<style>
+/* Command-center: demote the memory-only count columns to a secondary line. */
+td.count{opacity:.5;font-size:.85em;font-weight:500;}
+tr.deck:hover td.count{opacity:.85;}
+.cc-banner{max-width:720px;margin:6px auto 18px;padding:14px 18px;border-radius:14px;
+  border:1px solid var(--border,#e0e0e0);background:var(--canvas-elevated,#f6f7f9);
+  text-align:left;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
+.cc-banner-top{display:flex;align-items:center;gap:12px;margin-bottom:12px;}
+.cc-banner-title{font-weight:800;font-size:1.05em;}
+.cc-banner-spacer{flex:1;}
+.cc-banner-btn{background:var(--meercat-gold,#c99a1f);color:var(--meercat-ink,#3a2d00);
+  border:0;padding:7px 14px;border-radius:9px;
+  font-weight:700;cursor:pointer;font-size:.88em;}
+.cc-banner-btn:hover{filter:brightness(1.07);}
+.cc-banner-row{display:flex;align-items:center;gap:10px;}
+.cc-banner-bar{flex:1;height:9px;border-radius:999px;
+  background:color-mix(in srgb,currentColor 14%,transparent);overflow:hidden;}
+.cc-banner-fill{display:block;height:100%;background:var(--meercat-gold,#c99a1f);border-radius:999px;}
+.cc-banner-cov{font-weight:700;font-size:.9em;white-space:nowrap;}
+.cc-banner-sub{opacity:.6;font-size:.82em;margin-top:8px;}
+.cc-banner-sub a{color:var(--fg-link,#b3860f);text-decoration:none;font-weight:600;}
+</style>
+"""
+
+    def _nav_html(self) -> str:
+        # Reuse the dashboard's top nav bar so this page matches it.
+        from aqt.dashboard import NAV_CSS, render_nav
+
+        return f"<style>{NAV_CSS}</style>{render_nav('decks', show_study=False)}"
+
+    def _command_center_banner(self) -> str:
+        try:
+            data = self.mw.dashboard._collect()
+            cov = int(round(data.coverage * 100))
+            studied = data.concepts_studied
+            total = len(data.concepts)
+            reviews_today = data.reviews_today
+        except Exception:
+            return ""
+        return f"""{self._CC_CSS}
+<div class=cc-banner>
+  <div class=cc-banner-row>
+    <span class=cc-banner-bar><span class=cc-banner-fill style="width:{cov}%"></span></span>
+    <span class=cc-banner-cov>{cov}% covered</span>
+  </div>
+  <div class=cc-banner-sub>
+    {reviews_today} reviews today · {studied}/{total} concepts touched
+  </div>
+</div>
+"""
+
     def _renderStats(self) -> str:
         return '<div id="studiedToday"><span>{}</span></div>'.format(
             self._render_data.studied_today
         )
 
+    # Topic grid (single-deck mode) ---------------------------------------
+
+    _GRID_CSS = """
+<style>
+.dt-page{max-width:940px;margin:0 auto;padding:2px 18px 14px;
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  color:var(--fg);}
+.dt-head{display:flex;align-items:baseline;gap:12px;margin:2px 4px 16px;}
+.dt-title{font-size:1.45em;font-weight:800;letter-spacing:.01em;}
+.dt-sub{opacity:.55;font-size:.9em;font-weight:600;}
+.dt-grid{display:grid;gap:16px;
+  grid-template-columns:repeat(auto-fill,minmax(238px,1fr));}
+.dt-card{display:flex;flex-direction:column;gap:14px;text-align:left;cursor:pointer;
+  font:inherit;color:inherit;border-radius:16px;padding:18px 18px 15px;
+  background:var(--canvas-elevated,#fff);border:1px solid var(--border,#e6e6e6);
+  box-shadow:0 6px 18px rgba(0,0,0,.04);
+  transition:transform .1s ease,box-shadow .12s ease,border-color .12s ease;}
+.dt-card:hover{transform:translateY(-3px);
+  border-color:color-mix(in srgb,var(--meercat-gold,#c99a1f) 50%,transparent);
+  box-shadow:0 14px 30px rgba(0,0,0,.10);}
+.dt-card.ready{border-left:4px solid var(--meercat-gold,#c99a1f);}
+.dt-top{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.dt-name{font-weight:700;font-size:1.08em;line-height:1.2;}
+.dt-gear{opacity:.35;cursor:pointer;font-size:1em;line-height:1;padding:3px 6px;
+  border-radius:7px;}
+.dt-gear:hover{opacity:.9;background:color-mix(in srgb,currentColor 9%,transparent);}
+.dt-stats{display:flex;gap:8px;}
+.dt-chip{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;
+  padding:9px 4px 7px;border-radius:11px;font-size:.68em;font-weight:700;
+  text-transform:uppercase;letter-spacing:.04em;opacity:.7;
+  background:color-mix(in srgb,currentColor 5%,transparent);}
+.dt-chip b{font-size:1.7em;font-weight:800;letter-spacing:0;text-transform:none;
+  opacity:1;}
+.dt-chip.hot{opacity:1;color:var(--meercat-ink,#3a2d00);
+  background:color-mix(in srgb,var(--meercat-gold,#c99a1f) 22%,transparent);}
+.nightMode .dt-chip.hot{color:#f4d98b;}
+.dt-cta{font-size:.85em;font-weight:800;color:var(--meercat-gold,#c99a1f);
+  display:flex;align-items:center;gap:5px;}
+.dt-card:not(.ready) .dt-cta{color:inherit;opacity:.4;}
+.dt-studied{text-align:center;opacity:.5;font-size:.85em;margin-top:22px;
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
+.dt-studied #studiedToday{color:inherit !important;}
+.dt-empty{text-align:center;opacity:.6;padding:40px 0;}
+</style>
+"""
+
+    def _render_topic_grid(self, top: DeckTreeNode) -> str:
+        # Single-deck mode: the one top-level deck is the master; its children
+        # are the study topics. Render them as an intuitive card grid rather
+        # than a New/Learn/Due spreadsheet.
+        master = top.children[0] if top.children else None
+        if master is None:
+            return f"{self._GRID_CSS}<div class='dt-empty'>No topics yet.</div>"
+
+        topics = list(master.children) if master.children else [master]
+        cards = "".join(self._topic_card(node) for node in topics)
+        label = "topic" if len(topics) == 1 else "topics"
+        return (
+            f"{self._GRID_CSS}"
+            "<div class='dt-page'>"
+            "<div class='dt-head'>"
+            f"<span class='dt-title'>{html.escape(master.name)}</span>"
+            f"<span class='dt-sub'>{len(topics)} {label}</span>"
+            "</div>"
+            f"<div class='dt-grid'>{cards}</div>"
+            "</div>"
+        )
+
+    def _topic_card(self, node: DeckTreeNode) -> str:
+        new, learn, due = node.new_count, node.learn_count, node.review_count
+        ready = (new + learn + due) > 0
+
+        def chip(count: int, name: str) -> str:
+            hot = " hot" if count else ""
+            return (
+                f"<span class='dt-chip{hot}'><b>{count}</b>{name}</span>"
+            )
+
+        cta = (
+            "Study &rarr;"
+            if ready
+            else "All caught up"
+        )
+        return (
+            f"<button class='dt-card {'ready' if ready else ''}' "
+            f"onclick=\"return pycmd('open:{node.deck_id}')\">"
+            "<div class='dt-top'>"
+            f"<span class='dt-name'>{html.escape(node.name)}</span>"
+            f"<span class='dt-gear' title='Options' "
+            f"onclick=\"event.stopPropagation();return pycmd('opts:{node.deck_id}')\">"
+            "&#9881;</span>"
+            "</div>"
+            "<div class='dt-stats'>"
+            f"{chip(new, 'New')}{chip(learn, 'Learn')}{chip(due, 'Due')}"
+            "</div>"
+            f"<div class='dt-cta'>{cta}</div>"
+            "</button>"
+        )
+
     def _renderDeckTree(self, top: DeckTreeNode) -> str:
         buf = """
-<tr><th colspan=5 align=start>{}</th>
+<tr><th colspan=5 align=start style="padding-left: calc(12px + 1em)">{}</th>
 <th class=count>{}</th>
 <th class=count>{}</th>
 <th class=count>{}</th>
@@ -284,7 +453,7 @@ class DeckBrowser:
         review = nonzeroColour(node.review_count, "review-count")
         learn = nonzeroColour(node.learn_count, "learn-count")
 
-        buf += ("<td align=end>%s</td>" * 3) % (
+        buf += ("<td align=center class=count>%s</td>" * 3) % (
             nonzeroColour(node.new_count, "new-count"),
             learn,
             review,
@@ -373,9 +542,10 @@ class DeckBrowser:
     # Top buttons
     ######################################################################
 
+    # Single-deck mode: no "Create Deck"/"Get Shared" (those make new decks).
+    # You can still add cards to the master deck and import notes.
     drawLinks = [
-        ["", "shared", tr.decks_get_shared()],
-        ["", "create", tr.decks_create_deck()],
+        ["", "addcard", "Add Card"],
         ["Ctrl+Shift+I", "import", tr.decks_import_file()],
     ]
 

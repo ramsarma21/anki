@@ -16,6 +16,93 @@ from aqt.theme import theme_manager
 from aqt.utils import tr
 from aqt.webview import AnkiWebView, AnkiWebViewKind
 
+# MeerCAT theme: one elegant, fixed palette applied to every webview. A warm,
+# gold-accented look layered over Anki's neutral base for both light and dark.
+# It switches automatically with Anki's light/dark toggle (Anki adds the
+# `night-mode` class to <html>), so there is no per-colour switching UI: the
+# same stylesheet carries both palettes and the class picks which one is live.
+MEERCAT_THEME_CSS = """
+:root{
+  --meercat-gold:#c99a1f; --meercat-gold-bright:#e8b923; --meercat-ink:#3a2d00;
+  --canvas:#faf7f0; --canvas-elevated:#ffffff; --canvas-inset:#ffffff;
+  --canvas-overlay:#fffdf7; --canvas-code:#f3eee2;
+  --canvas-glass:rgba(255,255,255,0.55);
+  --fg:#2b2620; --fg-subtle:#6f6658; --fg-faint:#b6ac98; --fg-disabled:#b6ac98;
+  --fg-link:#b3860f;
+  --border:#e7dfce; --border-subtle:#efe9db; --border-strong:#cebf9d;
+  --border-focus:#c99a1f;
+  --highlight-bg:#f0e2b8; --highlight-fg:#2b2620;
+  --selected-bg:#f0e2b8; --selected-fg:#2b2620;
+  --button-primary-bg:#c99a1f;
+  --button-primary-gradient-start:#d8a726; --button-primary-gradient-end:#bd8c14;
+  --shadow:rgba(80,66,30,0.16); --shadow-subtle:rgba(80,66,30,0.08);
+  accent-color:#c99a1f;
+}
+:root.night-mode{
+  --meercat-gold:#e8b923; --meercat-gold-bright:#f2c93b; --meercat-ink:#3a2d00;
+  --canvas:#1b1915; --canvas-elevated:#26231c; --canvas-inset:#211e18;
+  --canvas-overlay:#2a2620; --canvas-code:#161309;
+  --canvas-glass:rgba(38,35,28,0.55);
+  --fg:#ece5d6; --fg-subtle:#a89e8b; --fg-faint:#6b6353; --fg-disabled:#6b6353;
+  --fg-link:#e8b923;
+  --border:#39342a; --border-subtle:#2d2921; --border-strong:#4d4636;
+  --border-focus:#e8b923;
+  --highlight-bg:#4a3f1e; --highlight-fg:#f6efdf;
+  --selected-bg:#4a3f1e; --selected-fg:#f6efdf;
+  --button-primary-bg:#e8b923;
+  --button-primary-gradient-start:#f0c53a; --button-primary-gradient-end:#d9a916;
+  --shadow:rgba(0,0,0,0.5); --shadow-subtle:rgba(0,0,0,0.32);
+  accent-color:#e8b923;
+}
+"""
+
+
+def _on_webview_will_set_content(web_content: Any, context: Any) -> None:
+    """Apply the MeerCAT theme to every page as it is built. The stylesheet is
+    appended last so it overrides Anki's default palette variables, and it
+    carries both light and dark values keyed on the `night-mode` class."""
+    web_content.head += f"<style id='meercat-theme'>{MEERCAT_THEME_CSS}</style>"
+
+
+# Top toolbar chrome: a full-width row with the Dashboard button on the left and
+# the live study counts (new / learning / due) on the right. The counts are big
+# and colour-coded, and the active queue gets a gold highlight.
+_TOP_BAR_CSS = """
+.header{display:flex !important;align-items:center !important;
+  padding:6px 18px !important;background:transparent !important;
+  border:0 !important;box-shadow:none !important;}
+.left-tray,.right-tray{display:none !important;}
+.toolbar{justify-self:stretch !important;width:100% !important;
+  white-space:nowrap;background:transparent !important;}
+#cc-toprow{display:flex;align-items:center;justify-content:space-between;
+  width:100%;gap:16px;
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
+#cc-dashbtn{display:inline-flex;align-items:center;gap:8px;
+  background:var(--meercat-gold,#c99a1f);color:var(--meercat-ink,#3a2d00);
+  border-radius:12px;padding:7px 16px 7px 12px;font-weight:800;font-size:.95em;
+  text-decoration:none;
+  box-shadow:0 3px 12px color-mix(in srgb,var(--meercat-gold,#c99a1f) 40%,transparent);
+  transition:filter .12s,transform .06s;}
+#cc-dashbtn:hover{filter:brightness(1.06);}
+#cc-dashbtn:active{transform:translateY(1px);}
+#cc-dashbtn img{height:22px;width:auto;display:block;}
+#cc-counts{display:flex;align-items:stretch;gap:8px;}
+.cc-cnt{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-width:60px;padding:4px 13px;border-radius:11px;line-height:1.05;
+  background:color-mix(in srgb,currentColor 6%,transparent);
+  border:1px solid color-mix(in srgb,currentColor 10%,transparent);}
+.cc-cnt b{font-size:1.34em;font-weight:800;letter-spacing:-.01em;
+  color:var(--meercat-gold,#c99a1f);}
+/* During review the toolbar takes on the (often dark) card background, so the
+   labels are kept light in both app themes to stay readable. */
+.cc-cnt small{font-size:.62em;font-weight:700;text-transform:uppercase;
+  letter-spacing:.06em;color:rgba(255,255,255,.72);margin-top:2px;}
+/* The active queue is emphasised: brighter gold number + gold pill. */
+.cc-cnt.active b{color:var(--meercat-gold-bright,#e8b923);}
+.cc-cnt.active{background:color-mix(in srgb,var(--meercat-gold,#c99a1f) 22%,transparent);
+  border-color:color-mix(in srgb,var(--meercat-gold,#c99a1f) 55%,transparent);}
+"""
+
 
 class HideMode(enum.IntEnum):
     FULLSCREEN = 0
@@ -275,6 +362,12 @@ class Toolbar:
             "study": self._studyLinkHandler,
         }
         self.web.requiresCol = False
+        # Inject the accent color theme into every page that gets built.
+        if (
+            _on_webview_will_set_content
+            not in gui_hooks.webview_will_set_content._hooks
+        ):
+            gui_hooks.webview_will_set_content.append(_on_webview_will_set_content)
 
     def draw(
         self,
@@ -343,41 +436,29 @@ class Toolbar:
         )
 
     def _centerLinks(self) -> str:
-        links = [
-            self.create_link(
-                "decks",
-                tr.actions_decks(),
-                self._deckLinkHandler,
-                tip=tr.actions_shortcut_key(val="D"),
-                id="decks",
-            ),
-            self.create_link(
-                "add",
-                tr.actions_add(),
-                self._addLinkHandler,
-                tip=tr.actions_shortcut_key(val="A"),
-                id="add",
-            ),
-            self.create_link(
-                "browse",
-                tr.qt_misc_browse(),
-                self._browseLinkHandler,
-                tip=tr.actions_shortcut_key(val="B"),
-                id="browse",
-            ),
-            self.create_link(
-                "stats",
-                tr.qt_misc_stats(),
-                self._statsLinkHandler,
-                tip=tr.actions_shortcut_key(val="T"),
-                id="stats",
-            ),
-        ]
-
-        links.append(self._create_sync_link())
-
+        # Single-deck study app: the cluttered native toolbar (My Decks / Add
+        # Card / Stats / Theme / Sync) is replaced by a full-width row with the
+        # on-brand "Dashboard" button on the left and the live study counts
+        # (new / learning / due) on the right. The dashboard and deck list use
+        # the in-page MeerCAT nav and hide this toolbar entirely; the reviewer
+        # feeds the counts in via ccSetCounts().
+        self.link_handlers["dashboard"] = self._dashboardLinkHandler
+        tip = tr.actions_shortcut_key(val="H")
+        row = (
+            f"<style>{_TOP_BAR_CSS}</style>"
+            "<div id='cc-toprow'>"
+            "<a id='cc-dashbtn' class='hitem' tabindex='-1' href=# "
+            f'title="{tip}" onclick="return pycmd(\'dashboard\')">'
+            "<img src='/_anki/imgs/meercat-head.png' alt=''> Dashboard</a>"
+            "<div id='cc-counts'></div>"
+            "</div>"
+            "<script>"
+            "function ccSetCounts(h){var e=document.getElementById('cc-counts');"
+            "if(e)e.innerHTML=h;}"
+            "</script>"
+        )
+        links = [row]
         gui_hooks.top_toolbar_did_init_links(links, self)
-
         return "\n".join(links)
 
     # Add-ons
@@ -412,12 +493,17 @@ class Toolbar:
 
     def set_sync_active(self, active: bool) -> None:
         method = "add" if active else "remove"
+        # The sync button was removed from the toolbar; guard against its absence.
         self.web.eval(
-            f"document.getElementById('sync-spinner').classList.{method}('spin')"
+            "(function(){var e=document.getElementById('sync-spinner');"
+            f"if(e)e.classList.{method}('spin');}})()"
         )
 
     def set_sync_status(self, status: SyncStatus) -> None:
-        self.web.eval(f"updateSyncColor({status.required})")
+        self.web.eval(
+            "(function(){if(typeof updateSyncColor==='function')"
+            f"updateSyncColor({status.required});}})()"
+        )
 
     def update_sync_status(self) -> None:
         get_sync_status(self.mw, self.mw.toolbar.set_sync_status)
@@ -429,6 +515,9 @@ class Toolbar:
         if link in self.link_handlers:
             self.link_handlers[link]()
         return False
+
+    def _dashboardLinkHandler(self) -> None:
+        self.mw.moveToState("dashboard")
 
     def _deckLinkHandler(self) -> None:
         self.mw.moveToState("deckBrowser")

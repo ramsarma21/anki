@@ -22,7 +22,7 @@ from aqt.operations.scheduling import (
 )
 from aqt.sound import av_player
 from aqt.toolbar import BottomBar
-from aqt.utils import askUserDialog, openLink, shortcut, tooltip, tr
+from aqt.utils import askUserDialog, openLink, tooltip, tr
 
 
 class OverviewBottomBar:
@@ -230,7 +230,6 @@ class Overview:
         current_did = self.mw.col.decks.get_current_id()
         deck_node = self.mw.col.sched.deck_due_tree(current_did)
 
-        but = self.mw.button
         if self.mw.col.v3_scheduler():
             assert deck_node is not None
             buried_new = deck_node.new_count - counts[0]
@@ -243,35 +242,76 @@ class Overview:
         def number_row(title: str, klass: str, count: int, buried_count: int) -> str:
             buried = f"{buried_count:+}" if buried_count else ""
             return f"""
-<tr>
-    <td>{title}:</td>
-    <td>
-        <b>
-            <span class={klass}>{count}</span>
-            <span class=bury-count title="{buried_label}">{buried}</span>
-        </b>
-    </td>
-</tr>
-"""
+<div class="ov-row">
+  <span class="ov-label">{title}</span>
+  <span class="ov-val">
+    <span class="{klass}">{count}</span>
+    <span class="bury-count" title="{buried_label}">{buried}</span>
+  </span>
+</div>"""
 
+        rows = "".join(
+            [
+                number_row(tr.actions_new(), "new-count", counts[0], buried_new),
+                number_row(
+                    tr.scheduling_learning(), "learn-count", counts[1], buried_learning
+                ),
+                number_row(
+                    tr.studying_to_review(), "review-count", counts[2], buried_review
+                ),
+            ]
+        )
         return f"""
-<table width=400 cellpadding=5>
-<tr><td align=center valign=top>
-<table cellspacing=5>
-{number_row(tr.actions_new(), "new-count", counts[0], buried_new)}
-{number_row(tr.scheduling_learning(), "learn-count", counts[1], buried_learning)}
-{number_row(tr.studying_to_review(), "review-count", counts[2], buried_review)}
-</table>
-</td><td align=center>
-{but("study", tr.studying_study_now(), id="study", extra=" autofocus")}</td></tr></table>"""
+<div class="ov-counts">{rows}</div>
+<button id="study" class="ov-study" autofocus onclick="return pycmd('study')">
+{tr.studying_study_now()}
+</button>"""
 
     _body = """
-<center>
-<h3>%(deck)s</h3>
-%(shareLink)s
-%(desc)s
-%(table)s
-</center>
+<style>
+.ov-wrap {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: calc(100vh - 20px); gap: 22px; text-align: center;
+  padding: 30px 20px; box-sizing: border-box;
+}
+.ov-title {
+  font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 800; margin: 0; letter-spacing: .5px;
+}
+.ov-counts {
+  display: flex; flex-direction: column; gap: 12px; min-width: 300px;
+  font-size: clamp(1.1rem, 2.4vw, 1.7rem);
+}
+.ov-row {
+  display: flex; justify-content: space-between; gap: 40px;
+  padding: 8px 18px; border-radius: 14px;
+  background: color-mix(in srgb, currentColor 6%%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 10%%, transparent);
+}
+.ov-label { font-weight: 600; opacity: .9; }
+.ov-val { font-weight: 800; }
+.ov-val .new-count, .ov-val .learn-count, .ov-val .review-count,
+.ov-val .zero-count, .ov-val .bury-count { color: inherit !important; }
+.ov-study {
+  margin-top: 6px; font-size: clamp(1.1rem, 2.4vw, 1.5rem); font-weight: 800;
+  padding: 15px 54px; border-radius: 999px !important; cursor: pointer;
+  color: var(--meercat-ink, #3a2d00) !important; border: 0 !important;
+  background: var(--meercat-gold, #c99a1f) !important;
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--meercat-gold, #c99a1f) 45%%, transparent);
+  transition: filter .12s ease, transform .08s ease, box-shadow .15s ease;
+}
+.ov-study:hover {
+  filter: brightness(1.06); transform: translateY(-2px);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--meercat-gold, #c99a1f) 55%%, transparent);
+}
+.ov-study:active { transform: translateY(0); filter: brightness(.98); }
+.description { max-width: 640px; opacity: .85; }
+</style>
+<div class="ov-wrap">
+  <div class="ov-title">%(deck)s</div>
+  %(desc)s
+  %(table)s
+  %(shareLink)s
+</div>
 """
 
     def edit_description(self) -> None:
@@ -281,37 +321,9 @@ class Overview:
     ######################################################################
 
     def _renderBottom(self) -> None:
-        links = [
-            ["O", "opts", tr.actions_options()],
-        ]
-        is_dyn = self.mw.col.decks.current()["dyn"]
-        if is_dyn:
-            links.append(["R", "refresh", tr.actions_rebuild()])
-            links.append(["E", "empty", tr.studying_empty()])
-        else:
-            links.append(["C", "studymore", tr.actions_custom_study()])
-            # links.append(["F", "cram", _("Filter/Cram")])
-        if self.mw.col.sched.have_buried():
-            links.append(["U", "unbury", tr.studying_unbury()])
-        if not is_dyn:
-            links.append(["", "description", tr.scheduling_description()])
-        link_handler = gui_hooks.overview_will_render_bottom(
-            self._linkHandler,
-            links,
-        )
-        if not callable(link_handler):
-            link_handler = self._linkHandler
-        buf = ""
-        for b in links:
-            if b[0]:
-                b[0] = tr.actions_shortcut_key(val=shortcut(b[0]))
-            buf += """
-<button title="%s" onclick='pycmd("%s")'>%s</button>""" % tuple(b)
-        self.bottom.draw(
-            buf=buf,
-            link_handler=link_handler,
-            web_context=OverviewBottomBar(self),
-        )
+        # The lower Options / Custom Study / Description bar is removed entirely
+        # to keep the study screen clean; those actions live in the menu.
+        self.mw.bottomWeb.setVisible(False)
 
     # Studying more
     ######################################################################

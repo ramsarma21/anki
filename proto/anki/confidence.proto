@@ -1,0 +1,144 @@
+// Copyright: Ankitects Pty Ltd and contributors
+// License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
+
+syntax = "proto3";
+
+option java_multiple_files = true;
+
+package anki.confidence;
+
+import "anki/generic.proto";
+
+// Two parallel, independent channels (False Confidence Fix):
+//
+//   * MEMORY / CONFIDENCE — self-report only. The student's 1-10 rating drives
+//     FSRS scheduling exactly as before; we read it back from the native revlog.
+//     No behavioral inference: answer time and keystroke activity are NOT
+//     collected and NEVER affect confidence.
+//   * PROFICIENCY — objective only. Correctness on application questions drives
+//     a per-concept Elo score. Nothing self-reported can move it.
+//
+// This service only reads collection state and records objective question
+// outcomes into a local table. It never modifies card data, the revlog/FSRS
+// grade history, or scheduling order.
+service ConfidenceService {
+  // Whole-collection read for the dashboard: per-concept stats + the three
+  // scores. The backend is the single source of truth so the UI never invents
+  // numbers or re-derives stats with ad-hoc SQL.
+  rpc ConceptOverview(generic.Empty) returns (ConceptOverviewResponse);
+  // Build an adaptive, stratified practice test of objective application
+  // questions, drawn from the misconception-tagged bank and matched to the
+  // collection's concept buckets.
+  rpc GenerateProficiencyTest(GenerateTestRequest) returns (GeneratedTest);
+  // Record one objective question outcome. Correctness alone drives the
+  // per-concept proficiency (Elo) score.
+  rpc RecordQuestionOutcome(RecordQuestionOutcomeRequest)
+      returns (QuestionOutcome);
+}
+
+service BackendConfidenceService {}
+
+// Per-concept-bucket aggregate for the dashboard. Memory and proficiency are
+// reported side by side as two independent channels.
+message ConceptStat {
+  string bucket = 1;   // full key, e.g. "tag:MileDown::Biochemistry::Enzymes"
+  string subject = 2;  // top concept level (display)
+  string topic = 3;    // leaf concept level (display)
+  uint32 card_count = 4;
+  uint32 review_count = 5;  // native revlog reviews in the bucket
+  // Memory / confidence channel (self-report, from the native revlog ease).
+  double mean_reported = 6;  // mean self-report 1-10 (0 if none)
+  bool has_reported = 7;
+  double memory = 8;  // FSRS retrievability mapped to 1-10
+  bool has_memory = 9;
+  // Proficiency channel (objective application-question performance).
+  double proficiency = 10;         // estimated accuracy at medium difficulty, 0-100
+  bool has_proficiency = 11;       // false until >=1 objective question answered
+  uint32 questions_answered = 12;  // objective questions answered in the bucket
+  // Dual-mastery gate: memory mastery AND proficiency mastery AND the student's
+  // self-report concurs. Drives progression to harder questions.
+  bool mastered = 13;
+}
+
+// One of the three scores. Honors the give-up rule: when has_value is false the
+// UI shows `reason` instead of a number (never a fabricated value).
+message ScoreEstimate {
+  bool has_value = 1;
+  double point = 2;     // point estimate (score-specific scale)
+  double low = 3;       // likely-range lower bound
+  double high = 4;      // likely-range upper bound
+  double coverage = 5;  // fraction of concepts with data, 0-1
+  double sureness = 6;  // how sure, 0-1
+  string reason = 7;    // why it abstains (when !has_value) or a short note
+}
+
+message ConceptOverviewResponse {
+  repeated ConceptStat concepts = 1;
+  ScoreEstimate memory = 2;
+  ScoreEstimate performance = 3;
+  ScoreEstimate readiness = 4;
+  uint32 total_cards = 5;
+  uint32 reviews_today = 6;
+  uint32 reviews_total = 7;
+  uint32 concepts_studied = 8;  // buckets with >=1 review
+}
+
+// --- Proficiency: objective application questions ---
+
+enum QuestionKind {
+  QUESTION_KIND_MC = 0;   // multiple choice
+  QUESTION_KIND_FRQ = 1;  // free response (secondary evidence)
+}
+
+// One answer choice for an MC question. A non-empty `misconception` marks the
+// choice as a diagnostic distractor mined from a known misconception (FCI-style):
+// choosing it tells us *which* misconception fired, not just that the answer was
+// wrong. The correct choice has an empty `misconception`.
+message Choice {
+  string text = 1;
+  string misconception = 2;
+}
+
+message Question {
+  int64 id = 1;
+  string bucket = 2;      // concept bucket key, e.g. "tag:MileDown::Biochem::Enzymes"
+  string subject = 3;     // display subject
+  string topic = 4;       // display leaf topic
+  uint32 difficulty = 5;  // 1 (easiest) .. 5 (hardest)
+  QuestionKind kind = 6;
+  string stem = 7;
+  repeated Choice choices = 8;  // MC options (empty for FRQ)
+  uint32 correct_index = 9;     // index of the correct choice (MC)
+  // True when this item is a deliberate misconception spot-check surfaced after
+  // apparent mastery, to guard against overconfident slips.
+  bool is_trap = 10;
+}
+
+message GenerateTestRequest {
+  uint32 max_questions = 1;  // 0 => a sensible default
+}
+
+message GeneratedTest {
+  repeated Question questions = 1;
+  // Human-readable note when the bank has no questions matching the
+  // collection's concepts (so the UI can explain the empty state).
+  string reason = 2;
+}
+
+message RecordQuestionOutcomeRequest {
+  int64 question_id = 1;
+  bool correct = 2;
+  // Misconception label of the distractor chosen when wrong (empty otherwise).
+  string chosen_misconception = 3;
+  // Echoed from the presented Question so the backend needn't re-derive them.
+  string bucket = 4;
+  uint32 difficulty = 5;
+}
+
+message QuestionOutcome {
+  string bucket = 1;
+  double proficiency = 2;      // estimated accuracy at medium difficulty, 0-100
+  uint32 questions_answered = 3;
+  // Next difficulty we'd probe for this concept (adaptive escalation), 1..5.
+  uint32 next_difficulty = 4;
+}

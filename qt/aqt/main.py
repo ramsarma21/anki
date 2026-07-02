@@ -83,7 +83,14 @@ from aqt.webview import AnkiWebView, AnkiWebViewKind
 install_pylib_legacy()
 
 MainWindowState = Literal[
-    "startup", "deckBrowser", "overview", "review", "resetRequired", "profileManager"
+    "startup",
+    "dashboard",
+    "deckBrowser",
+    "practiceTest",
+    "overview",
+    "review",
+    "resetRequired",
+    "profileManager",
 ]
 
 
@@ -506,7 +513,7 @@ class AnkiQt(QMainWindow):
         restoreGeom(self, "mainWindow")
         restoreState(self, "mainWindow")
         # titlebar
-        self.setWindowTitle(f"{self.pm.name} - Anki")
+        self.setWindowTitle(f"{self.pm.name} - MeerCAT")
         # show and raise window for osx
         self.show()
         self.activateWindow()
@@ -662,7 +669,7 @@ class AnkiQt(QMainWindow):
             self.update_undo_actions()
             gui_hooks.collection_did_load(self.col)
             self.apply_collection_options()
-            self.moveToState("deckBrowser")
+            self.moveToState("dashboard")
         except Exception:
             # dump error to stderr so it gets picked up by errors.py
             traceback.print_exc()
@@ -770,7 +777,43 @@ class AnkiQt(QMainWindow):
         gui_hooks.state_did_change(state, oldState)
 
     def _deckBrowserState(self, oldState: MainWindowState) -> None:
+        # Flashcards page uses the in-page nav bar, so hide the global toolbar.
+        # The lower answer bar belongs to the reviewer only; keep it off here.
+        self.toolbarWeb.setVisible(False)
         self.deckBrowser.show()
+        self.bottomWeb.setVisible(False)
+
+    def _deckBrowserCleanup(self, newState: MainWindowState) -> None:
+        self.toolbarWeb.setVisible(True)
+        self.bottomWeb.setVisible(True)
+
+    def _dashboardState(self, oldState: MainWindowState) -> None:
+        # The dashboard carries its own in-page nav bar, so hide the global top
+        # toolbar here and let that lower bar be the single navigation. The
+        # reviewer answer bar must not bleed onto the dashboard/intro, so hide
+        # the bottom web view too (it's only meaningful while reviewing).
+        self.toolbarWeb.setVisible(False)
+        self.dashboard.show()
+        self.bottomWeb.setVisible(False)
+
+    def _dashboardCleanup(self, newState: MainWindowState) -> None:
+        # Restore the global toolbar + bottom bar when leaving the dashboard.
+        self.toolbarWeb.setVisible(True)
+        self.bottomWeb.setVisible(True)
+
+    def _practiceTestState(self, oldState: MainWindowState) -> None:
+        # The practice test is a full-screen in-app surface (not a popup); hide
+        # the global toolbar and reviewer answer bar while it's up.
+        self.toolbarWeb.setVisible(False)
+        self.practiceTest.show()
+        self.bottomWeb.setVisible(False)
+
+    def _practiceTestCleanup(self, newState: MainWindowState) -> None:
+        self.toolbarWeb.setVisible(True)
+        self.bottomWeb.setVisible(True)
+
+    def onDashboard(self) -> None:
+        self.moveToState("dashboard")
 
     def _selectedDeck(self) -> DeckDict | None:
         did = self.col.decks.selected()
@@ -783,9 +826,14 @@ class AnkiQt(QMainWindow):
         if not self._selectedDeck():
             return self.moveToState("deckBrowser")
         self.overview.show()
+        # The lower Options / Custom Study / Description bar is removed; the
+        # answer bar belongs to the reviewer only.
+        self.bottomWeb.setVisible(False)
 
     def _reviewState(self, oldState: MainWindowState) -> None:
         self.reviewer.show()
+        # Restore the answer bar for reviewing (overview/dashboard hide it).
+        self.bottomWeb.setVisible(True)
 
         fullscreen_was_checked = False
 
@@ -848,6 +896,8 @@ class AnkiQt(QMainWindow):
             dirty = self.overview.op_executed(changes, handler, focused)
         elif self.state == "deckBrowser":
             dirty = self.deckBrowser.op_executed(changes, handler, focused)
+        elif self.state == "dashboard":
+            dirty = self.dashboard.op_executed(changes, handler, focused)
         else:
             dirty = False
 
@@ -871,6 +921,8 @@ class AnkiQt(QMainWindow):
                 self.overview.refresh_if_needed()
             elif self.state == "deckBrowser":
                 self.deckBrowser.refresh_if_needed()
+            elif self.state == "dashboard":
+                self.dashboard.refresh_if_needed()
 
     def fade_out_webview(self) -> None:
         self.web.eval("document.body.style.opacity = 0.3")
@@ -1061,6 +1113,14 @@ title="{}" {}>{}</button>""".format(
         from aqt.deckbrowser import DeckBrowser
 
         self.deckBrowser = DeckBrowser(self)
+
+        from aqt.dashboard import Dashboard
+
+        self.dashboard = Dashboard(self)
+
+        from aqt.practice_test import PracticeTest
+
+        self.practiceTest = PracticeTest(self)
 
     def setupOverview(self) -> None:
         from aqt.overview import Overview
@@ -1466,7 +1526,7 @@ title="{}" {}>{}</button>""".format(
         m.actionFullScreen.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
 
     def updateTitleBar(self) -> None:
-        self.setWindowTitle("Anki")
+        self.setWindowTitle("MeerCAT")
 
     # View
     ##########################################################################
@@ -1828,7 +1888,7 @@ title="{}" {}>{}</button>""".format(
 
     def interactiveState(self) -> bool:
         "True if not in profile manager, syncing, etc."
-        return self.state in ("overview", "review", "deckBrowser")
+        return self.state in ("dashboard", "overview", "review", "deckBrowser")
 
     # GC
     ##########################################################################

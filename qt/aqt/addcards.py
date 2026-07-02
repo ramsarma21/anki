@@ -106,6 +106,29 @@ class AddCards(QMainWindow):
             starting_deck_id=DeckId(defaults.deck_id),
             on_deck_changed=self.on_deck_changed,
         )
+        # Single-deck mode: everything lives in the one master deck. Lock the
+        # deck picker so no new decks can be made here; the subtopic is chosen
+        # via the note's tags instead.
+        if (master := self._master_deck_id()) is not None:
+            self.deck_chooser.selected_deck_id = master
+            self.form.deckArea.setEnabled(False)
+            self.form.deckArea.setToolTip(
+                "Single-deck mode \u2014 pick the subtopic with tags below."
+            )
+
+    # Single-deck mode
+    MASTER_DECK_NAME = "The Ultimate MCAT Prep"
+
+    def _master_deck_id(self) -> DeckId | None:
+        did = self.col.decks.id_for_name(self.MASTER_DECK_NAME)
+        if did is not None:
+            return did
+        # Fallback: the non-Default deck holding the most cards.
+        row = self.col.db.first(
+            "SELECT did FROM cards WHERE did != 1 GROUP BY did"
+            " ORDER BY count(*) DESC LIMIT 1"
+        )
+        return DeckId(row[0]) if row else None
 
     def reopen(self, mw: AnkiQt) -> None:
         if not self.editor.fieldsAreBlank():
@@ -294,7 +317,8 @@ class AddCards(QMainWindow):
         if not self._note_can_be_added(note):
             return
 
-        target_deck_id = self.deck_chooser.selected_deck_id
+        # Single-deck mode: always target the master deck.
+        target_deck_id = self._master_deck_id() or self.deck_chooser.selected_deck_id
 
         def on_success(changes: OpChangesWithCount) -> None:
             # only used for detecting changed sticky fields on close

@@ -8,16 +8,13 @@ use crate::scheduler::timespan::Timespan;
 use crate::scheduler::timespan::TimespanUnit;
 
 pub fn studied_today(cards: u32, secs: f32, tr: &I18n) -> String {
+    // We no longer surface time-based stats (answer duration is intentionally
+    // not stored/used), so only the card count is shown. `amount` is still
+    // computed because the i18n signature carries it for other locales.
     let span = Timespan::from_secs(secs).natural_span();
     let unit = std::cmp::min(span.unit(), TimespanUnit::Minutes);
     let amount = span.to_unit(unit).as_unit();
-    let secs_per_card = if cards > 0 {
-        secs / (cards as f32)
-    } else {
-        0.0
-    };
-    tr.statistics_studied_today(unit.as_str(), secs_per_card, amount, cards)
-        .into()
+    tr.statistics_studied_today(amount, cards).into()
 }
 
 impl Collection {
@@ -40,11 +37,11 @@ mod test {
         let tr = I18n::template_only();
         assert_eq!(
             &studied_today(3, 13.0, &tr).replace('\n', " "),
-            "Studied 3 cards in 13 seconds today (4.33s/card)"
+            "Studied 3 cards today"
         );
         assert_eq!(
             &studied_today(300, 5400.0, &tr).replace('\n', " "),
-            "Studied 300 cards in 90 minutes today (18s/card)"
+            "Studied 300 cards today"
         );
     }
 }

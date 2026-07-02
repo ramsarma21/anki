@@ -1,0 +1,295 @@
+[
+    {
+        "subject": "Biochemistry",
+        "topic": "Enzymes",
+        "difficulty": 1,
+        "kind": "mc",
+        "stem": "An enzyme lowers the activation energy of a reaction. What does this do to the equilibrium constant (Keq) of the reaction?",
+        "choices": [
+            {
+                "text": "Nothing — Keq is unchanged; only the rate to reach equilibrium increases.",
+                "misconception": ""
+            },
+            {
+                "text": "It increases Keq, favoring more product.",
+                "misconception": "believes catalysts shift equilibrium toward products"
+            },
+            {
+                "text": "It decreases Keq, favoring more reactant.",
+                "misconception": "believes catalysts shift equilibrium toward reactants"
+            },
+            {
+                "text": "It changes the overall free energy (\u0394G) of the reaction.",
+                "misconception": "confuses activation energy with reaction free energy"
+            }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "Biochemistry",
+        "topic": "Enzymes",
+        "difficulty": 2,
+        "kind": "mc",
+        "stem": "A competitive inhibitor is added to an enzyme assay. How do the apparent Km and Vmax change?",
+        "choices": [
+            { "text": "Apparent Km increases; Vmax is unchanged.", "misconception": "" },
+            {
+                "text": "Apparent Km decreases; Vmax is unchanged.",
+                "misconception": "reverses the direction of Km shift for competitive inhibition"
+            },
+            {
+                "text": "Km is unchanged; Vmax decreases.",
+                "misconception": "confuses competitive with noncompetitive inhibition"
+            },
+            { "text": "Both Km and Vmax decrease.", "misconception": "assumes all inhibitors lower Vmax" }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "Biochemistry",
+        "topic": "Enzymes",
+        "difficulty": 4,
+        "kind": "mc",
+        "stem": "An enzyme shows a sigmoidal (S-shaped) velocity-vs-[substrate] curve rather than hyperbolic. The best explanation is that the enzyme:",
+        "choices": [
+            { "text": "Has multiple subunits showing cooperative substrate binding.", "misconception": "" },
+            {
+                "text": "Is operating far above its Vmax.",
+                "misconception": "attributes curve shape to saturation rather than cooperativity"
+            },
+            {
+                "text": "Is being competitively inhibited.",
+                "misconception": "confuses cooperativity with inhibition kinetics"
+            },
+            {
+                "text": "Follows simple Michaelis-Menten kinetics with a high Km.",
+                "misconception": "does not recognize non-Michaelis-Menten behavior"
+            }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "Biochemistry",
+        "topic": "Amino Acids",
+        "difficulty": 2,
+        "kind": "mc",
+        "stem": "At physiological pH (7.4), what is the predominant charge state of a free glycine molecule?",
+        "choices": [
+            {
+                "text": "Zwitterion: protonated amino group (+1) and deprotonated carboxyl (-1), net 0.",
+                "misconception": ""
+            },
+            {
+                "text": "Fully protonated, net +1.",
+                "misconception": "ignores that the carboxyl is deprotonated well below pH 7.4"
+            },
+            {
+                "text": "Fully deprotonated, net -1.",
+                "misconception": "ignores that the amino group is protonated at pH 7.4"
+            },
+            {
+                "text": "Uncharged with a neutral -COOH and neutral -NH2.",
+                "misconception": "treats the groups as un-ionized at physiological pH"
+            }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "Biochemistry",
+        "topic": "Amino Acids",
+        "difficulty": 3,
+        "kind": "mc",
+        "stem": "A peptide has a net charge of zero at pH 6.0. If the pH is raised to 10.0, the peptide will most likely:",
+        "choices": [
+            { "text": "Become negatively charged as acidic/side-chain groups deprotonate.", "misconception": "" },
+            {
+                "text": "Become positively charged.",
+                "misconception": "reverses the direction of charge change with rising pH"
+            },
+            {
+                "text": "Remain neutral because pI does not depend on pH.",
+                "misconception": "confuses pI (fixed) with actual charge (pH-dependent)"
+            },
+            {
+                "text": "Precipitate because it is now at its isoelectric point.",
+                "misconception": "thinks raising pH moves a peptide toward its pI"
+            }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "General Chemistry",
+        "topic": "Acids and Bases",
+        "difficulty": 1,
+        "kind": "mc",
+        "stem": "A solution has pH 3. What is its approximate hydrogen-ion concentration [H+]?",
+        "choices": [
+            { "text": "1 \u00d7 10^-3 M", "misconception": "" },
+            { "text": "3 M", "misconception": "reads pH as a direct concentration" },
+            { "text": "1 \u00d7 10^3 M", "misconception": "drops the negative sign in the pH definition" },
+            { "text": "1 \u00d7 10^-11 M", "misconception": "computes [OH-] instead of [H+]" }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "General Chemistry",
+        "topic": "Acids and Bases",
+        "difficulty": 3,
+        "kind": "mc",
+        "stem": "Equal volumes of 0.1 M acetic acid (a weak acid) and 0.1 M HCl (a strong acid) are compared. Which statement is correct?",
+        "choices": [
+            { "text": "HCl has the lower pH because it dissociates completely.", "misconception": "" },
+            {
+                "text": "They have the same pH because concentrations are equal.",
+                "misconception": "equates concentration with acid strength / [H+]"
+            },
+            {
+                "text": "Acetic acid has the lower pH because weak acids are more corrosive.",
+                "misconception": "confuses acid strength with corrosiveness"
+            },
+            { "text": "Neither can have pH below 1.", "misconception": "misapplies pH limits to 0.1 M strong acid" }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "General Chemistry",
+        "topic": "Acids and Bases",
+        "difficulty": 4,
+        "kind": "mc",
+        "stem": "A buffer is made of equal concentrations of a weak acid (pKa 4.7) and its conjugate base. You add a small amount of strong base. What happens to the pH?",
+        "choices": [
+            {
+                "text": "It rises only slightly, because the weak acid neutralizes most of the added base.",
+                "misconception": ""
+            },
+            {
+                "text": "It rises sharply, as if no buffer were present.",
+                "misconception": "does not recognize buffering capacity near pKa"
+            },
+            {
+                "text": "It falls, because adding base lowers pH.",
+                "misconception": "reverses the effect of adding base on pH"
+            },
+            {
+                "text": "It stays exactly constant; buffers hold pH perfectly fixed.",
+                "misconception": "believes buffers hold pH perfectly rather than resist change"
+            }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "Physics",
+        "topic": "Optics",
+        "difficulty": 2,
+        "kind": "mc",
+        "stem": "An object is placed beyond the center of curvature of a concave (converging) mirror. The image formed is:",
+        "choices": [
+            { "text": "Real, inverted, and reduced.", "misconception": "" },
+            {
+                "text": "Virtual, upright, and enlarged.",
+                "misconception": "applies convex-mirror behavior to a concave mirror"
+            },
+            {
+                "text": "Real, upright, and the same size.",
+                "misconception": "does not track image inversion for real images"
+            },
+            {
+                "text": "Virtual, inverted, and reduced.",
+                "misconception": "confuses virtual images as being invertible"
+            }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "Physics",
+        "topic": "Optics",
+        "difficulty": 3,
+        "kind": "mc",
+        "stem": "Light passes from air into glass (higher index of refraction). Compared to in air, in the glass the light's:",
+        "choices": [
+            { "text": "Speed and wavelength both decrease; frequency is unchanged.", "misconception": "" },
+            {
+                "text": "Frequency decreases; speed is unchanged.",
+                "misconception": "believes frequency changes across a medium boundary"
+            },
+            {
+                "text": "Wavelength increases; speed increases.",
+                "misconception": "reverses how a higher index affects speed"
+            },
+            {
+                "text": "All three (speed, wavelength, frequency) stay the same.",
+                "misconception": "does not recognize that index changes propagation speed"
+            }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "Physics",
+        "topic": "Optics",
+        "difficulty": 5,
+        "kind": "mc",
+        "stem": "A converging lens produces a sharp real image on a screen. You cover the top half of the lens with opaque tape. What happens to the image?",
+        "choices": [
+            {
+                "text": "The whole image remains, but dimmer, since each lens region images the entire object.",
+                "misconception": ""
+            },
+            {
+                "text": "The top half of the image disappears.",
+                "misconception": "assumes each lens half maps to one half of the image"
+            },
+            {
+                "text": "The bottom half of the image disappears.",
+                "misconception": "inverts the (already wrong) half-blocking intuition"
+            },
+            {
+                "text": "The image vanishes entirely.",
+                "misconception": "thinks blocking any part destroys the whole image"
+            }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "Biology",
+        "topic": "Genetics",
+        "difficulty": 2,
+        "kind": "mc",
+        "stem": "Two heterozygous parents (Aa \u00d7 Aa) have four children, all of whom show the dominant phenotype. What is the probability their next child shows the recessive phenotype?",
+        "choices": [
+            { "text": "1/4 — each birth is independent of the previous outcomes.", "misconception": "" },
+            {
+                "text": "Much less than 1/4, since four dominant children already occurred.",
+                "misconception": "gambler's fallacy: past births change the next probability"
+            },
+            {
+                "text": "0, because the recessive allele must have been lost.",
+                "misconception": "believes unexpressed alleles disappear"
+            },
+            { "text": "1/2, the standard monohybrid ratio.", "misconception": "confuses genotype and phenotype ratios" }
+        ],
+        "correct_index": 0
+    },
+    {
+        "subject": "Biology",
+        "topic": "Genetics",
+        "difficulty": 4,
+        "kind": "mc",
+        "stem": "A trait is passed from an affected father to all of his daughters but none of his sons. The most consistent mode of inheritance is:",
+        "choices": [
+            {
+                "text": "X-linked (the father passes his X to every daughter and his Y to every son).",
+                "misconception": ""
+            },
+            { "text": "Autosomal dominant.", "misconception": "ignores the sex-specific transmission pattern" },
+            {
+                "text": "Y-linked.",
+                "misconception": "would predict father-to-son transmission, contradicting the data"
+            },
+            {
+                "text": "Mitochondrial.",
+                "misconception": "confuses paternal X-linkage with maternal mitochondrial inheritance"
+            }
+        ],
+        "correct_index": 0
+    }
+]
