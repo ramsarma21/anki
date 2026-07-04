@@ -1,0 +1,52 @@
+name: MeerCAT
+options:
+  bundleIdPrefix: com.meercat
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  MeerCAT:
+    path: ../MeerCAT
+  SwiftProtobuf:
+    url: https://github.com/apple/swift-protobuf.git
+    from: "1.38.0"
+
+targets:
+  MeerCAT:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    dependencies:
+      - package: MeerCAT
+        product: MeerCATKit
+      - package: SwiftProtobuf
+        product: SwiftProtobuf
+      - framework: Ankiffi.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.meercat.mobile
+        GENERATE_INFOPLIST_FILE: YES
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        # Rust core is built arm64-sim only; Apple Silicon sim is arm64.
+        ONLY_ACTIVE_ARCH: YES
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        # Rust core (rusqlite/reqwest/zstd) needs these system libs at link time.
+        OTHER_LDFLAGS:
+          - "-lc++"
+          - "-lresolv"
+          - "-liconv"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "SystemConfiguration"
+          - "-framework"
+          - "CoreFoundation"
+          - "-framework"
+          - "CFNetwork"

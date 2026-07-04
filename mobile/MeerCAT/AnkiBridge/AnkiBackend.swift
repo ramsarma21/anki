@@ -1,45 +1,37 @@
 // Real backend: Swift ⇄ the Anki Rust core via the ankiffi C shim.
 //
-// NOT part of the MeerCATKit SPM target (it needs the compiled ankiffi
-// .xcframework + SwiftProtobuf-generated types). Add this file, the generated
-// protobuf Swift, and the Ankiffi module to your Xcode iOS app target, then use
-//     RootView(backend: try AnkiBackend(collectionPath:…, mediaFolder:…))
-//
-// Prereqs (see README_iOS.md): build Ankiffi.xcframework from `mobile/ankiffi`,
-// add `apple/swift-protobuf`, and `protoc --swift_out` the anki protos
-// (generic, backend, collection, confidence).
+// Opens a collection and drives the SAME `confidence` service the desktop uses
+// (dashboard + practice + Elo). Service/method indices come from the generated
+// dispatch table (out/pylib/anki/_backend_generated.py).
 
 import Foundation
 import Ankiffi
 import SwiftProtobuf
 import MeerCATKit
 
-/// Backend service + method indices from the GENERATED dispatch table. Find the
-/// numbers by grepping the generated Python after a build, e.g. in
-/// `out/pylib/anki/_backend_generated.py` the ConfidenceService methods call
-/// `self._run_command(SERVICE, METHOD, …)` — copy those two integers here.
 private enum RPC {
-    static let confidenceService: UInt32 = 0   // TODO: ConfidenceService index
-    static let conceptOverview: UInt32 = 0      // TODO
-    static let generateTest: UInt32 = 0         // TODO
-    static let recordOutcome: UInt32 = 0        // TODO
+    // ConfidenceService = 29; concept_overview=0, generate_proficiency_test=1,
+    // record_question_outcome=2. CollectionService = 3; open_collection=0.
+    static let confidenceService: UInt32 = 29
+    static let conceptOverview: UInt32 = 0
+    static let generateTest: UInt32 = 1
+    static let recordOutcome: UInt32 = 2
 
-    static let collectionService: UInt32 = 0    // TODO: CollectionService index
-    static let openCollection: UInt32 = 0       // TODO: OpenCollection method index
+    static let collectionService: UInt32 = 3
+    static let openCollection: UInt32 = 0
 }
 
 enum AnkiError: Error { case openFailed, backend(String), badResponse }
 
-public final class AnkiBackend: MeerCATBackend {
+public final class AnkiBackend: MeerCATBackend, @unchecked Sendable {
     private let handle: OpaquePointer
 
     public init(collectionPath: String, mediaFolder: String, langs: [String] = ["en"]) throws {
         var initMsg = Anki_Backend_BackendInit()
         initMsg.preferredLangs = langs
         let initBytes = try initMsg.serializedData()
-        let opened: OpaquePointer? = initBytes.withUnsafeBytes {
-            ankiffi_open_backend($0.bindMemory(to: UInt8.self).baseAddress, initBytes.count)
-                .map(OpaquePointer.init)
+        let opened: OpaquePointer? = initBytes.withUnsafeBytes { buf in
+            ankiffi_open_backend(buf.bindMemory(to: UInt8.self).baseAddress, initBytes.count)
         }
         guard let h = opened else { throw AnkiError.openFailed }
         self.handle = h
@@ -50,15 +42,15 @@ public final class AnkiBackend: MeerCATBackend {
         let _: Anki_Generic_Empty = try call(RPC.collectionService, RPC.openCollection, open)
     }
 
-    deinit { ankiffi_close_backend(UnsafeMutablePointer(handle)) }
+    deinit { ankiffi_close_backend(handle) }
 
     /// Encode `input`, run the method, decode the protobuf response `T`.
     private func call<T: SwiftProtobuf.Message>(_ service: UInt32, _ method: UInt32,
                                                  _ input: SwiftProtobuf.Message) throws -> T {
         let inBytes = try input.serializedData()
-        let res: AnkiffiBytes = inBytes.withUnsafeBytes {
-            ankiffi_command(UnsafeMutablePointer(handle), service, method,
-                            $0.bindMemory(to: UInt8.self).baseAddress, inBytes.count)
+        let res: AnkiffiBytes = inBytes.withUnsafeBytes { buf in
+            ankiffi_command(handle, service, method,
+                            buf.bindMemory(to: UInt8.self).baseAddress, inBytes.count)
         }
         defer { if res.ptr != nil { ankiffi_free_bytes(res.ptr, res.len) } }
         guard let ptr = res.ptr else { throw AnkiError.badResponse }
@@ -109,20 +101,20 @@ private enum Map {
             reviewsTotal: Int(r.reviewsTotal), conceptsStudied: Int(r.conceptsStudied))
     }
     static func score(_ s: Anki_Confidence_ScoreEstimate) -> ScoreEstimate {
-        ScoreEstimate(hasValue: s.hasValue, point: s.point, coverage: s.coverage, reason: s.reason)
+        ScoreEstimate(hasValue: s.hasValue_p, point: s.point, coverage: s.coverage, reason: s.reason)
     }
     static func concept(_ c: Anki_Confidence_ConceptStat) -> ConceptStat {
         ConceptStat(bucket: c.bucket, subject: c.subject, topic: c.topic, cardCount: Int(c.cardCount),
                     reviewCount: Int(c.reviewCount), proficiency: c.proficiency,
-                    hasProficiency: c.hasProficiency, questionsAnswered: Int(c.questionsAnswered),
+                    hasProficiency: c.hasProficiency_p, questionsAnswered: Int(c.questionsAnswered),
                     mastered: c.mastered, elo: c.elo, level: c.level, rung: Int(c.rung),
                     subconcepts: c.subconcepts.map(sub))
     }
     static func sub(_ s: Anki_Confidence_SubconceptStat) -> SubconceptStat {
-        SubconceptStat(bucket: s.bucket, name: s.name, elo: s.elo, hasElo: s.hasElo,
+        SubconceptStat(bucket: s.bucket, name: s.name, elo: s.elo, hasElo: s.hasElo_p,
                        proficiency: s.proficiency, questionsAnswered: Int(s.questionsAnswered),
-                       mastered: s.mastered, level: s.level, memory: s.memory, hasMemory: s.hasMemory,
-                       reasoningElo: s.reasoningElo, hasReasoning: s.hasReasoning, rung: Int(s.rung))
+                       mastered: s.mastered, level: s.level, memory: s.memory, hasMemory: s.hasMemory_p,
+                       reasoningElo: s.reasoningElo, hasReasoning: s.hasReasoning_p, rung: Int(s.rung))
     }
     static func question(_ q: Anki_Confidence_Question) -> Question {
         Question(id: q.id, bucket: q.bucket, subject: q.subject, topic: q.topic,

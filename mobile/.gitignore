@@ -5,3 +5,8 @@ DerivedData/
 *.xcframework
 # Rust build artifacts
 target/
+# XcodeGen / xcodebuild output (regenerate: xcodegen generate; xcodebuild ...)
+MeerCATApp/build/
+MeerCATApp/*.xcodeproj/
+# Generated header copies for the xcframework (made by make_xcframework.sh)
+ankiffi/include/
