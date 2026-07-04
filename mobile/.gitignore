@@ -1,0 +1,7 @@
+# Swift / Xcode build artifacts
+.build/
+.swiftpm/
+DerivedData/
+*.xcframework
+# Rust build artifacts
+target/

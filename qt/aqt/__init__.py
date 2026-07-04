@@ -296,6 +296,12 @@ class NativeEventFilter(QAbstractNativeEventFilter):
         return (False, sip.voidptr(0))
 
 
+# MeerCAT: mouse-only mode. When True, every keyboard shortcut in the app is
+# swallowed so actions can only be triggered by clicking. Set to False to
+# restore Anki's normal keyboard shortcuts.
+MOUSE_ONLY = True
+
+
 class AnkiApp(QApplication):
     # Single instance support on Win32/Linux
     ##################################################
@@ -402,22 +408,45 @@ class AnkiApp(QApplication):
     def eventFilter(self, src: Any, evt: QEvent | None) -> bool:
         assert evt is not None
 
-        # Handle Close shortcut here because modal dialogs disable main-window shortcuts
-        if (is_mac or is_lin) and evt.type() == QEvent.Type.KeyPress:
-            key_event = cast(QKeyEvent, evt)
-            if not key_event.isAutoRepeat():
-                mods = cast(int, key_event.modifiers().value)
-                seq = QKeySequence(mods | key_event.key())
-                if any(
-                    seq == binding
-                    for binding in QKeySequence.keyBindings(
-                        QKeySequence.StandardKey.Close
-                    )
-                ):
-                    if mw is not None:
-                        mw._close_active_window()
-                    return True
+        # MeerCAT mouse-only: block every keyboard shortcut app-wide so actions
+        # can only be triggered by clicking. QShortcut and QAction accelerators
+        # (menus, the reviewer's answer keys, global/state shortcuts, dialog
+        # shortcuts) all dispatch through Shortcut events, so dropping that one
+        # event type disables them everywhere. Plain typing in text fields uses
+        # KeyPress/KeyRelease and is left untouched.
+        if MOUSE_ONLY and evt.type() == QEvent.Type.Shortcut:
+            return True
 
+        if self._handle_close_key(evt):
+            return True
+
+        self._update_pointer_cursor(src, evt)
+        return False
+
+    def _handle_close_key(self, evt: QEvent) -> bool:
+        """Cmd/Ctrl+W closes the active window on mac/linux, where modal dialogs
+        disable the main-window shortcut. Skipped in mouse-only mode. Returns
+        True when it consumed the event."""
+        if MOUSE_ONLY or not (is_mac or is_lin):
+            return False
+        if evt.type() != QEvent.Type.KeyPress:
+            return False
+        key_event = cast(QKeyEvent, evt)
+        if key_event.isAutoRepeat():
+            return False
+        mods = cast(int, key_event.modifiers().value)
+        seq = QKeySequence(mods | key_event.key())
+        if not any(
+            seq == binding
+            for binding in QKeySequence.keyBindings(QKeySequence.StandardKey.Close)
+        ):
+            return False
+        if mw is not None:
+            mw._close_active_window()
+        return True
+
+    def _update_pointer_cursor(self, src: Any, evt: QEvent) -> None:
+        """Show a pointing-hand cursor over clickable Qt controls."""
         pointer_classes = (
             QPushButton,
             QCheckBox,
@@ -434,15 +463,10 @@ class AnkiApp(QApplication):
                 self.setOverrideCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             else:
                 self.restoreOverrideCursor()
-            return False
-
         elif evt.type() in [QEvent.Type.HoverLeave, QEvent.Type.Leave] or isinstance(
             evt, QCloseEvent
         ):
             self.restoreOverrideCursor()
-            return False
-
-        return False
 
 
 def parseArgs(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:

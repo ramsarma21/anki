@@ -244,6 +244,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ankiffi"
+version = "0.0.0"
+dependencies = [
+ "anki",
+ "tokio",
+]
+
+[[package]]
 name = "anstream"
 version = "0.6.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"

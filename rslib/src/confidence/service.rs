@@ -2,10 +2,12 @@
 // License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 use anki_proto::confidence::ConceptOverviewResponse;
-use anki_proto::confidence::GeneratedTest;
 use anki_proto::confidence::GenerateTestRequest;
+use anki_proto::confidence::GeneratedTest;
 use anki_proto::confidence::QuestionOutcome;
 use anki_proto::confidence::RecordQuestionOutcomeRequest;
+use anki_proto::confidence::TestAttempt;
+use anki_proto::confidence::TestAttemptList;
 
 use crate::collection::Collection;
 use crate::error;
@@ -27,5 +29,13 @@ impl crate::services::ConfidenceService for Collection {
         input: RecordQuestionOutcomeRequest,
     ) -> error::Result<QuestionOutcome> {
         self.record_question_outcome_inner(input)
+    }
+
+    fn record_test_attempt(&mut self, input: TestAttempt) -> error::Result<()> {
+        self.record_test_attempt_inner(input)
+    }
+
+    fn list_test_attempts(&mut self) -> error::Result<TestAttemptList> {
+        self.list_test_attempts_inner()
     }
 }

@@ -33,6 +33,37 @@ from aqt.utils import (
     tr,
 )
 
+# MeerCAT-themed chrome for the note adder. Scoped to this window, so it only
+# restyles the Qt frame (choosers + buttons); the editor itself is a web view.
+_ADDCARDS_QSS = """
+QMainWindow, QWidget#centralwidget { background: #faf7ef; }
+QLabel { color: #6b6350; font-weight: 600; }
+QPushButton {
+    background: #ffffff;
+    color: #3b3524;
+    border: 1px solid #e4dcc8;
+    border-radius: 9px;
+    padding: 7px 15px;
+    font-weight: 600;
+}
+QPushButton:hover { background: #fffdf7; border-color: #c99a1f; }
+QPushButton:pressed { background: #f1e9d5; }
+QPushButton:disabled { color: #a89f88; background: #f4efe3; border-color: #ece4d3; }
+"""
+
+_ADD_BUTTON_QSS = """
+QPushButton {
+    background: #c99a1f;
+    color: #3a2d00;
+    border: 0;
+    border-radius: 10px;
+    padding: 8px 24px;
+    font-weight: 800;
+}
+QPushButton:hover { background: #d8a923; }
+QPushButton:pressed { background: #b78b16; }
+"""
+
 
 class AddCards(QMainWindow):
     def __init__(self, mw: AnkiQt) -> None:
@@ -44,8 +75,9 @@ class AddCards(QMainWindow):
         form.setupUi(self)
         self.form = form
         self.setWindowTitle(tr.actions_add())
-        self.setMinimumHeight(300)
-        self.setMinimumWidth(400)
+        self.setMinimumHeight(360)
+        self.setMinimumWidth(560)
+        self.setStyleSheet(_ADDCARDS_QSS)
         self.setup_choosers()
         self.setupEditor()
         self._load_new_note()
@@ -61,6 +93,22 @@ class AddCards(QMainWindow):
 
     def set_deck(self, deck_id: DeckId) -> None:
         self.deck_chooser.selected_deck_id = deck_id
+
+    def target_deck(self, deck_id: DeckId) -> None:
+        """Aim the adder at a specific deck (opened from the deck list's Add).
+
+        Single-deck mode normally locks the picker to the master deck; when the
+        user explicitly picks a deck to add to, unlock it, preselect that deck,
+        and name it in the title so the action reads as "add cards to this deck".
+        """
+        self.deck_chooser.selected_deck_id = deck_id
+        self.form.deckArea.setEnabled(True)
+        self.form.deckArea.setToolTip("")
+        try:
+            leaf = self.col.decks.name(deck_id).split("::")[-1]
+            self.setWindowTitle(f"{tr.actions_add()} \u2014 {leaf}")
+        except Exception:
+            pass
 
     def set_note_type(self, note_type_id: NotetypeId) -> None:
         self.notetype_chooser.selected_notetype_id = note_type_id
@@ -148,6 +196,8 @@ class AddCards(QMainWindow):
         ar = QDialogButtonBox.ButtonRole.ActionRole
         # add
         self.addButton = bb.addButton(tr.actions_add(), ar)
+        self.addButton.setStyleSheet(_ADD_BUTTON_QSS)
+        self.addButton.setCursor(Qt.CursorShape.PointingHandCursor)
         qconnect(self.addButton.clicked, self.add_current_note)
         self.addButton.setShortcut(QKeySequence("Ctrl+Return"))
         # qt5.14+ doesn't handle numpad enter on Windows

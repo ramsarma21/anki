@@ -13,8 +13,9 @@ performance on application questions. No answer-time or keystroke data is
 collected or shown.
 
 Honesty rule (Speedrun): we never invent a readiness/score number. Metrics are
-computed from real data (the native `revlog` and our local `question_outcome`
-table) and otherwise render an explicit "needs data" state.
+computed from real data (the native `revlog` and our per-concept proficiency
+state in the synced collection config) and otherwise render an explicit
+"needs data" state.
 
 All reads are best-effort and read-only; the dashboard never mutates the
 collection, scheduling, or FSRS state.
@@ -38,11 +39,25 @@ _HIGH_CONFIDENCE = 7.0
 
 
 @dataclass
+class SubStat:
+    """One sub-concept (leaf) under a topic, with its own objective Elo."""
+
+    bucket: str  # full leaf key
+    name: str  # display leaf name
+    elo: float | None = None  # None until probed
+    objective: float | None = None  # 0-100, None until questions answered
+    questions_answered: int = 0
+    mastered: bool = False
+    level: str = ""  # conceptual level label for this Elo
+    memory: float | None = None  # FSRS retrievability mapped to 1-10
+
+
+@dataclass
 class ConceptStat:
-    bucket: str  # full bucket key, e.g. "tag:MileDown::General_Chemistry::Atomic"
+    bucket: str  # topic bucket key, e.g. "tag:MileDown::Biochemistry::Enzymes"
     tag: str  # display tag without the "tag:" prefix
-    subject: str  # top concept level, e.g. "General_Chemistry"
-    topic: str  # leaf concept level, e.g. "Atomic_Structure"
+    subject: str  # top concept level, e.g. "Biochemistry"
+    topic: str  # topic level, e.g. "Enzymes"
     cards: int = 0
     reviews: int = 0  # native revlog reviews in the bucket
     # Memory / confidence channel (self-report only).
@@ -50,8 +65,11 @@ class ConceptStat:
     memory: float | None = None  # FSRS retrievability mapped to 1-10
     # Proficiency channel (objective application-question performance).
     objective: float | None = None  # 0-100, None until questions answered
+    elo: float | None = None  # topic Elo (rollup of sub-concepts), None until probed
     questions_answered: int = 0
     mastered: bool = False  # dual-mastery gate: memory AND proficiency AND concur
+    level: str = ""  # conceptual level label for the topic Elo
+    subconcepts: list[SubStat] = field(default_factory=list)
 
     @property
     def studied(self) -> bool:
@@ -141,7 +159,7 @@ class Dashboard:
         self.view = "home"
         # When set, the concepts view shows only this subject.
         self.subject_filter: str | None = None
-        # Launch animation: meerkat scurries across the screen once per app start.
+        # Launch animation: meerkat digs up out of the ground once per app start.
         self._intro_pending = True
         self._refresh_needed = False
 
@@ -203,6 +221,19 @@ class Dashboard:
         )
         for cs in resp.concepts:
             tag = cs.bucket[4:] if cs.bucket.startswith("tag:") else cs.bucket
+            subconcepts = [
+                SubStat(
+                    bucket=sc.bucket,
+                    name=sc.name,
+                    elo=sc.elo if sc.has_elo else None,
+                    objective=sc.proficiency if sc.has_elo else None,
+                    questions_answered=sc.questions_answered,
+                    mastered=sc.mastered,
+                    level=sc.level,
+                    memory=sc.memory if sc.has_memory else None,
+                )
+                for sc in cs.subconcepts
+            ]
             data.concepts.append(
                 ConceptStat(
                     bucket=cs.bucket,
@@ -214,8 +245,11 @@ class Dashboard:
                     reported=cs.mean_reported if cs.has_reported else None,
                     memory=cs.memory if cs.has_memory else None,
                     objective=cs.proficiency if cs.has_proficiency else None,
+                    elo=cs.elo if cs.has_proficiency else None,
                     questions_answered=cs.questions_answered,
                     mastered=cs.mastered,
+                    level=cs.level,
+                    subconcepts=subconcepts,
                 )
             )
         return data
@@ -298,8 +332,8 @@ class Dashboard:
     ##########################################################################
 
     def _render_intro(self) -> None:
-        """Splash screen: meerkat scurries across a blank screen, wordmark pops
-        in, then the dashboard renders (script signals pycmd('introdone'))."""
+        """Splash screen: meerkat digs up out of the ground, wordmark pops in,
+        then the dashboard renders (script signals pycmd('introdone'))."""
         # Note: we deliberately do NOT draw the bottom bar here. It's the
         # reviewer's answer bar and is hidden on the dashboard (see main.py);
         # drawing into it would re-show it and bleed onto the intro/dashboard.
@@ -334,10 +368,19 @@ class Dashboard:
     # Home ----------------------------------------------------------------
 
     def _render_home(self, d: DashboardData) -> str:
+        tests_taken = 0
+        try:
+            tests_taken = int(self.mw.col.get_config("meercatTestsTaken", 0) or 0)
+        except Exception:
+            tests_taken = 0
         tiles = "".join(
             [
-                _tile("Cards reviewed", str(d.reviews_today)),
-                _tile("Practice tests taken", "0", "all time"),
+                _tile(
+                    "Cards studied today",
+                    str(d.reviews_today),
+                    f"{d.reviews_total:,} cards studied all time",
+                ),
+                _tile("Practice tests taken", str(tests_taken), "all time"),
                 _ring_tile(
                     "Coverage",
                     d.coverage,
@@ -399,9 +442,11 @@ class Dashboard:
 
     def _quick_actions(self) -> str:
         acts = [
-            ("study", "Study now", "Review your due cards"),
-            ("practice", "Take practice test", "Prove you can apply it, not just recall it"),
-            ("nav:coverage", "Coverage map", "See your progress"),
+            (
+                "practice",
+                "Take practice test",
+                "Prove you can apply it, not just recall it",
+            ),
         ]
         items = "".join(
             f"<a class='cc-action' href=# onclick=\"return pycmd('{cmd}')\">"
@@ -466,12 +511,23 @@ class Dashboard:
         else:
             prof_txt = "—"
             bar = _bar(0.0, muted=True)
+        # Elo chip with a hover card listing this topic's sub-concept Elos and
+        # its overall (rolled-up) Elo.
+        elo_badge = ""
+        if c.elo is not None:
+            elo_badge = (
+                "<span class='cc-info-wrap cc-elo-badge'>"
+                f"<span class='cc-elo-chip'>{c.elo:.0f}</span>"
+                f"<div class='cc-info-pop'>{self._subconcept_info_html(c)}</div>"
+                "</span>"
+            )
         return (
             f"<a class='cc-concept' href=# "
             f"onclick=\"return pycmd('concept:{html.escape(c.bucket)}')\">"
             f"<div class='cc-concept-top'>"
             f"<span class='cc-dot status-{c.status}'></span>"
             f"<span class='cc-concept-name'>{html.escape(c.topic.replace('_', ' '))}</span>"
+            f"{elo_badge}"
             f"</div>"
             f"<div class='cc-concept-meta'>{c.cards} cards"
             + (f" · {c.reviews} reviews" if c.reviews else "")
@@ -479,6 +535,44 @@ class Dashboard:
             f"<div class='cc-concept-bar'>{bar}<span class='cc-concept-prof'>{prof_txt}</span></div>"
             f"</a>"
         )
+
+    def _visible_subconcepts(self, c: ConceptStat) -> list[SubStat]:
+        """Sub-concepts worth showing separately. Cards tagged only at the
+        Subject::Topic level (no finer leaf) collapse into a degenerate
+        sub-concept whose bucket IS the topic bucket, so it would echo the
+        topic's own name, counts and Elo — drop it. If that leaves a single
+        sub-concept identical to the topic, there's nothing to break down."""
+        subs = [s for s in c.subconcepts if s.bucket != c.bucket]
+        if len(subs) == 1 and _norm(subs[0].name) == _norm(c.topic):
+            return []
+        return subs
+
+    def _subconcept_info_html(self, c: ConceptStat) -> str:
+        """Hover-card body for a topic: per-sub-concept Elos + the topic Elo."""
+        level = f" \u00b7 {html.escape(c.level)}" if c.level else ""
+        head = (
+            f"<h4>{html.escape(c.topic.replace('_', ' '))}{level}</h4>"
+            "<p>Your rating on this topic, rolled up from its sub-concepts. "
+            "Flashcard reviews and practice tests both feed in.</p>"
+        )
+        subs = [s for s in self._visible_subconcepts(c) if s.elo is not None]
+        rows = ["<div class='cc-info-elo-list'>"]
+        for s in sorted(subs, key=lambda s: s.elo or 0.0, reverse=True):
+            lvl = f" \u00b7 {html.escape(s.level)}" if s.level else ""
+            rows.append(
+                "<div class='cc-info-elo-row'>"
+                f"<span class='cc-info-elo-name'>{html.escape(s.name.replace('_', ' '))}"
+                f"<span class='cc-info-elo-sub'>{lvl}</span></span>"
+                f"<span class='cc-info-elo-v'>{(s.elo or 0.0):.0f}</span>"
+                "</div>"
+            )
+        rows.append(
+            "<div class='cc-info-elo-row avg'>"
+            "<span class='cc-info-elo-name'>Topic Elo</span>"
+            f"<span class='cc-info-elo-v'>{(c.elo or 0.0):.0f}</span>"
+            "</div></div>"
+        )
+        return head + "".join(rows)
 
     # Coverage ------------------------------------------------------------
 
@@ -527,13 +621,13 @@ class Dashboard:
             "{e.classList.remove('sel');});"
             "var v=document.getElementById('ccv'+i);if(v)v.classList.add('sel');"
             "var el=document.getElementById('cc-cov-detail');"
-            "el.innerHTML=\"<div class='cc-cov-d-title'>\"+d.name+\"</div>\"+"
-            "\"<div class='cc-cov-d-stat'>\"+d.done+\" / \"+d.total+"
-            "\" concepts studied \\u00b7 \"+pct+\"% \\u00b7 \"+d.blind+"
-            "\" blind spots</div>\"+"
+            'el.innerHTML="<div class=\'cc-cov-d-title\'>"+d.name+"</div>"+'
+            '"<div class=\'cc-cov-d-stat\'>"+d.done+" / "+d.total+'
+            '" concepts studied \\u00b7 "+pct+"% \\u00b7 "+d.blind+'
+            '" blind spots</div>"+'
             "\"<div class='cc-cov-d-bar'><span style='width:\"+pct+\"%'></span></div>\"+"
-            "\"<button class='cc-cta' onclick=\\\"pycmd('covconcepts:\"+k+\"')\\\">\"+"
-            "\"See \"+d.name+\" concepts</button>\";}"
+            '"<button class=\'cc-cta\' onclick=\\"pycmd(\'covconcepts:"+k+"\')\\">"+'
+            '"See "+d.name+" concepts</button>";}'
             "</script>"
         )
         return (
@@ -543,17 +637,11 @@ class Dashboard:
         )
 
     def _score_strip(self, d: DashboardData) -> str:
-        """The three product scores. Memory goes live off FSRS as soon as there
-        are reviews; Performance and Readiness abstain honestly until their
-        inputs (application questions, coverage) exist."""
+        """The user-facing scores. Proficiency Elo is the headline objective
+        read; Readiness abstains honestly until its inputs exist. Memory/FSRS is
+        used internally to drive scheduling but deliberately not surfaced here."""
         cards = "".join(
             [
-                self._score_card(
-                    "Memory",
-                    d.memory,
-                    "%",
-                    "Recall of what you've studied",
-                ),
                 self._score_card(
                     "Proficiency Elo",
                     d.performance,
@@ -564,6 +652,7 @@ class Dashboard:
                         "to find your true Elo."
                     ),
                     show_hint=False,
+                    info_html=self._elo_info_html(d),
                 ),
                 self._score_card(
                     "Readiness",
@@ -584,12 +673,25 @@ class Dashboard:
         *,
         provisional_note: str | None = None,
         show_hint: bool = True,
+        info_html: str | None = None,
     ) -> str:
+        # Optional hover "i" that explains the score. Kept as a sibling of the
+        # (dimmed) label so the popup itself renders at full opacity.
+        icon = ""
+        if info_html:
+            icon = (
+                "<span class='cc-info-wrap'><span class='cc-info'>i</span>"
+                f"<div class='cc-info-pop'>{info_html}</div></span>"
+            )
+        head = (
+            "<div class='cc-score-head'>"
+            f"<span class='cc-score-label'>{html.escape(label)}</span>{icon}</div>"
+        )
         if sv is None or not sv.has_value:
             reason = (sv.reason if sv and sv.reason else "Needs more data.").strip()
             return (
                 "<div class='cc-score cc-score-locked'>"
-                f"<div class='cc-score-label'>{html.escape(label)}</div>"
+                f"{head}"
                 "<div class='cc-score-locked-v'>Needs data</div>"
                 f"<div class='cc-score-reason'>{html.escape(reason)}</div>"
                 "</div>"
@@ -613,11 +715,65 @@ class Dashboard:
         )
         return (
             "<div class='cc-score'>"
-            f"<div class='cc-score-label'>{html.escape(label)}</div>"
+            f"{head}"
             f"<div class='cc-score-v'>{sv.point:.0f}{html.escape(unit)}</div>"
             f"{range_html}{hint_html}"
             "</div>"
         )
+
+    def _elo_info_html(self, d: DashboardData) -> str:
+        """Explainer + live per-bucket Elo table for the Proficiency Elo tile.
+
+        The aggregate the tile shows is the mean of the per-bucket Elos below;
+        we recompute that mean here from the same numbers so the popup is
+        self-consistent. Buckets without an objective Elo yet are excluded (but
+        join the average the moment they earn one)."""
+        scored = sorted(
+            (c for c in d.concepts if c.elo is not None),
+            key=lambda c: c.elo or 0.0,
+            reverse=True,
+        )
+        method = (
+            "<h4>How your Proficiency Elo works</h4>"
+            "<p>Each topic carries a TOTAL proficiency rating on a 1000 to 3000 "
+            "scale. It blends a Knowledge rating from your flashcards (which build "
+            "it toward a 1000 baseline) with a Reasoning rating from practice "
+            "questions (which take it higher). Early on it mostly reflects memory; "
+            "as you answer more questions it becomes mostly reasoning.</p>"
+            "<p>Your overall Proficiency Elo is the average across every topic "
+            "you've studied. 2400 is the exam-ready mark and 3000 is the ceiling.</p>"
+            "<p>Questions unlock in levels: as your rating crosses each threshold "
+            "you move up a rung and get harder questions. Moving up needs both "
+            "enough memory and enough reasoning, so strong recall alone won't skip "
+            "you ahead.</p>"
+            "<p>If a topic goes unpracticed for a while its rating eases off a "
+            "little, then recovers as you come back.</p>"
+        )
+        if not scored:
+            return (
+                method + "<div class='cc-info-empty'>No topic has a rating yet. "
+                "Study a few cards or take a practice test to get started.</div>"
+            )
+        rows = ["<div class='cc-info-elo-list'>"]
+        for c in scored:
+            name = html.escape(c.topic.replace("_", " "))
+            subj = html.escape(c.subject.replace("_", " "))
+            rows.append(
+                "<div class='cc-info-elo-row'>"
+                f"<span class='cc-info-elo-name'>{name}"
+                f"<span class='cc-info-elo-sub'> \u00b7 {subj}</span></span>"
+                f"<span class='cc-info-elo-v'>{(c.elo or 0.0):.0f}</span>"
+                "</div>"
+            )
+        avg = sum(c.elo or 0.0 for c in scored) / len(scored)
+        rows.append(
+            "<div class='cc-info-elo-row avg'>"
+            f"<span class='cc-info-elo-name'>Average \u00b7 {len(scored)} "
+            f"rated topic{'s' if len(scored) != 1 else ''}</span>"
+            f"<span class='cc-info-elo-v'>{avg:.0f}</span>"
+            "</div></div>"
+        )
+        return method + "".join(rows)
 
     def _radar_svg(self, subjects: list[str], data: dict[str, dict[str, Any]]) -> str:
         n = len(subjects)
@@ -636,8 +792,7 @@ class Dashboard:
         for i in range(n):
             x, y = pt(1.0, i)
             axes += (
-                f"<line class='cc-axis' x1='{cx}' y1='{cy}' "
-                f"x2='{x:.1f}' y2='{y:.1f}'/>"
+                f"<line class='cc-axis' x1='{cx}' y1='{cy}' x2='{x:.1f}' y2='{y:.1f}'/>"
             )
 
         # Coverage is drawn as golden rays that stem out from the centre along
@@ -711,7 +866,6 @@ class Dashboard:
             for i, (t, s) in enumerate(stages)
         )
 
-        conf = c.confidence
         if c.objective is not None:
             perf_txt = f"{c.objective:.0f}%"
             if c.mastered:
@@ -721,7 +875,6 @@ class Dashboard:
         stats = [
             ("Cards", str(c.cards)),
             ("Reviews", str(c.reviews)),
-            ("Memory", f"{conf:.1f}/10" if conf is not None else "—"),
             ("Performance", perf_txt),
             (
                 "Questions",
@@ -741,6 +894,8 @@ class Dashboard:
             else ""
         )
 
+        breakdown = self._subconcept_breakdown_html(c)
+
         return (
             "<a class='cc-back' href=# onclick=\"return pycmd('nav:concepts')\">"
             "&larr; All concepts</a>"
@@ -751,8 +906,39 @@ class Dashboard:
             f"</div>"
             f"<div class='cc-stats'>{statcells}</div>"
             f"{note}"
+            f"{breakdown}"
             f"<div class='cc-panel-h'>Remediation cycle</div>"
             f"<div class='cc-ladder'>{ladder}</div>"
+        )
+
+    def _subconcept_breakdown_html(self, c: ConceptStat) -> str:
+        """A per-sub-concept Elo breakdown for the Progress (concept detail)
+        view. Empty for topics with no meaningful sub-concept split."""
+        subs = self._visible_subconcepts(c)
+        if not subs:
+            return ""
+        rows = ""
+        for s in sorted(subs, key=lambda s: (s.elo is None, -(s.elo or 0.0), s.name)):
+            if s.elo is not None:
+                elo_txt = f"{s.elo:.0f}"
+                meta = html.escape(s.level) if s.level else ""
+                bar = _bar((s.objective or 0.0) / 100.0)
+            else:
+                elo_txt = "\u2014"
+                meta = "not yet tested"
+                bar = _bar(0.0, muted=True)
+            check = " \u2713" if s.mastered else ""
+            rows += (
+                "<div class='cc-sub-row'>"
+                f"<span class='cc-sub-name'>{html.escape(s.name.replace('_', ' '))}{check}"
+                f"<span class='cc-sub-lvl'>{meta}</span></span>"
+                f"{bar}"
+                f"<span class='cc-sub-elo'>{elo_txt}</span>"
+                "</div>"
+            )
+        return (
+            "<div class='cc-panel-h'>Sub-concepts</div>"
+            f"<div class='cc-sub-list'>{rows}</div>"
         )
 
     # Events
@@ -809,6 +995,11 @@ def _fallback_pct(c: ConceptStat) -> float:
     objective proficiency data yet."""
     conf = c.confidence
     return conf * 10.0 if conf is not None else 0.0
+
+
+def _norm(s: str) -> str:
+    """Normalize a concept label for equality checks (underscores/spacing/case)."""
+    return " ".join(s.replace("_", " ").replace("-", " ").split()).lower()
 
 
 def _topic_tag(tags: str) -> str | None:
@@ -875,7 +1066,7 @@ def render_nav(active: str, show_study: bool = True) -> str:
     items = [
         ("nav:home", "Dashboard", "home"),
         ("nav:coverage", "Your progress", "coverage"),
-        ("decks", "Flashcards", "decks"),
+        ("decks", "My Topics", "decks"),
     ]
     links = "".join(
         f"<a class='cc-navlink {'active' if key == active else ''}' href=# "
@@ -953,49 +1144,67 @@ NAV_CSS = """
 .cc-theme-btn:hover{opacity:1;background:color-mix(in srgb,currentColor 12%,transparent);}
 """
 
-# Splash intro page: a blank warm-white screen. The meerkat pops up out of its
-# burrow (rise from below with a dirt puff), lands with a squash-and-stretch
-# bounce, then does an alert sentinel head-scan (left/right) while the wordmark
-# pops in letter by letter beside it; holds, then fades to the dashboard. The
-# transforms are split across nested layers so they don't fight. Timings
-# hand-tuned; script ends with pycmd('introdone').
+# Splash intro page: the meerkat digs its way up out of a hole in the ground.
+# A ground-line clip mask hides everything below the surface; the meerkat rises
+# head-first with a few effortful hops (dig, sink back, dig higher) while dirt
+# clods fly out of the hole, then plants at the surface with a small squash as
+# the wordmark pops in beside it. Holds, then fades to the dashboard. No
+# side-to-side motion. Transforms are split across nested layers so they don't
+# fight. Script ends with pycmd('introdone').
 _INTRO_PAGE = """
 <style>
 html,body{margin:0;padding:0;background:#fffdf8 !important;overflow:hidden;}
 #in{position:fixed;inset:0;background:#fffdf8;display:flex;align-items:center;
   justify-content:center;z-index:9999;}
-#in-lockup{display:flex;align-items:center;gap:34px;}
-#in-rise{animation:in-rise .6s cubic-bezier(.34,1.56,.64,1) both;}
-#in-land{animation:in-land .42s cubic-bezier(.34,1.56,.64,1) .56s both;
-  transform-origin:50% 100%;}
-#in-img{height:230px;width:auto;display:block;
-  animation:in-scan 1.15s ease-in-out 1s 2 both;transform-origin:50% 88%;
-  filter:drop-shadow(0 18px 22px rgba(0,0,0,.14));}
-#in-word{display:flex;}
+#in-lockup{display:flex;align-items:flex-end;gap:34px;}
+/* The ground scene: a hole behind, the digging meerkat (clipped at the surface),
+   and a dirt mound in front to sell the burrow rim. */
+#in-stage{position:relative;width:150px;height:232px;
+  display:flex;align-items:flex-end;justify-content:center;}
+#in-hole{position:absolute;left:50%;bottom:-6px;transform:translateX(-50%);
+  width:150px;height:40px;border-radius:50%;z-index:0;
+  background:radial-gradient(ellipse at center,#2a1f0e 0%,#3a2b16 60%,#5a4526 100%);}
+#in-dig{position:relative;z-index:1;height:230px;overflow:hidden;}
+#in-lift{animation:in-dig 1.9s cubic-bezier(.33,.02,.28,1) both;}
+#in-img{height:230px;width:auto;display:block;transform-origin:50% 100%;
+  animation:in-plant .4s cubic-bezier(.34,1.56,.64,1) 1.75s both;
+  filter:drop-shadow(0 14px 16px rgba(0,0,0,.12));}
+#in-mound{position:absolute;left:50%;bottom:-14px;transform:translateX(-50%);
+  width:168px;height:44px;border-radius:50%;z-index:3;
+  background:radial-gradient(ellipse at 50% 35%,#a67c3e 0%,#8a6531 55%,#6f5026 100%);
+  box-shadow:0 6px 14px rgba(80,60,20,.25);}
+.in-clod{position:absolute;left:50%;bottom:10px;z-index:2;border-radius:50%;
+  background:#7a5a2d;opacity:0;animation:in-clod .62s ease-out both;}
+#in-word{display:flex;padding-bottom:6px;}
 #in-word span{font-family:ui-rounded,'Arial Rounded MT Bold','Nunito',
   'Segoe UI',sans-serif;font-weight:800;font-size:96px;line-height:1;
   color:#e8b923;letter-spacing:-.02em;display:inline-block;opacity:0;
   animation:in-pop .42s cubic-bezier(.34,1.56,.64,1) both;}
-.in-dust{position:fixed;bottom:calc(50vh - 122px);width:26px;height:26px;
-  border-radius:50%;background:rgba(160,150,140,.35);opacity:0;
-  animation:in-puff .6s ease-out both;}
-@keyframes in-rise{from{transform:translateY(155px);opacity:0;}
-  55%{opacity:1;}to{transform:translateY(0);opacity:1;}}
-@keyframes in-land{0%{transform:scale(1,1);}
-  35%{transform:scale(1.12,.86);}70%{transform:scale(.96,1.05);}
+/* Head-first dig-out: peek, sink back (digging), rise higher, sink, then fully
+   surface. translateY is a % of the meerkat's own height, so 100% = fully below
+   the ground clip. */
+@keyframes in-dig{0%{transform:translateY(112%);}
+  14%{transform:translateY(84%);}24%{transform:translateY(97%);}
+  44%{transform:translateY(52%);}54%{transform:translateY(63%);}
+  82%{transform:translateY(0%);}100%{transform:translateY(0%);}}
+@keyframes in-plant{0%{transform:scaleY(1);}
+  35%{transform:scale(1.06,.9);}70%{transform:scale(.98,1.03);}
   100%{transform:scale(1,1);}}
-@keyframes in-scan{0%,100%{transform:rotate(0deg);}
-  25%{transform:rotate(-5deg);}75%{transform:rotate(5deg);}}
+@keyframes in-clod{0%{opacity:0;transform:translate(-50%,0) scale(.4);}
+  20%{opacity:1;}
+  100%{opacity:0;transform:translate(calc(-50% + var(--dx)),var(--dy)) scale(1);}}
 @keyframes in-pop{from{opacity:0;transform:scale(.2) translateY(24px);}
   to{opacity:1;transform:scale(1) translateY(0);}}
-@keyframes in-puff{0%{opacity:0;transform:scale(.3) translateY(0);}
-  30%{opacity:.85;}100%{opacity:0;transform:scale(2.4) translateY(-14px);}}
 </style>
 <div id="in">
   <div id="in-lockup">
-    <div id="in-rise"><div id="in-land">
-      <img id="in-img" src="/_anki/imgs/meercat.png" alt="">
-    </div></div>
+    <div id="in-stage">
+      <div id="in-hole"></div>
+      <div id="in-dig"><div id="in-lift">
+        <img id="in-img" src="/_anki/imgs/meercat.png" alt="">
+      </div></div>
+      <div id="in-mound"></div>
+    </div>
     <div id="in-word"></div>
   </div>
 </div>
@@ -1006,24 +1215,27 @@ html,body{margin:0;padding:0;background:#fffdf8 !important;overflow:hidden;}
   for(var i=0;i<letters.length;i++){
     var s=document.createElement('span');
     s.textContent=letters[i];
-    s.style.animationDelay=(1.0+i*0.07)+'s';
+    s.style.animationDelay=(1.75+i*0.07)+'s';
     word.appendChild(s);
   }
-  // Dirt puffs kicked up around the burrow as the meerkat emerges.
-  var puffs=[[40,0.04],[44,0.12],[48,0.08],[42,0.2],[46,0.24]];
-  puffs.forEach(function(p){
-    var d=document.createElement('div');
-    d.className='in-dust';
-    d.style.left=p[0]+'vw';
-    d.style.animationDelay=p[1]+'s';
-    document.getElementById('in').appendChild(d);
-  });
+  // Dirt clods flung out of the hole while the meerkat digs (staggered burst).
+  var stage=document.getElementById('in-stage');
+  for(var k=0;k<14;k++){
+    var c=document.createElement('div');
+    c.className='in-clod';
+    var sz=(6+Math.random()*7)|0;
+    c.style.width=sz+'px';c.style.height=sz+'px';
+    c.style.setProperty('--dx',((Math.random()*150-75)|0)+'px');
+    c.style.setProperty('--dy',(-45-(Math.random()*80|0))+'px');
+    c.style.animationDelay=(0.15+Math.random()*1.35).toFixed(2)+'s';
+    stage.appendChild(c);
+  }
   setTimeout(function(){
     var el=document.getElementById('in');
     el.style.transition='opacity .45s ease';
     el.style.opacity='0';
     setTimeout(function(){if(window.pycmd)pycmd('introdone');},480);
-  },3400);
+  },3700);
 })();
 </script>
 """
@@ -1054,7 +1266,59 @@ _CSS = """
 .cc-score{background:var(--canvas-elevated,#f6f7f9);border:1px solid var(--border,#e6e6e6);
   border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:3px;}
 .cc-score-locked{border-style:dashed;}
+.cc-score-head{display:flex;align-items:center;gap:2px;}
 .cc-score-label{font-weight:700;opacity:.72;font-size:.9em;letter-spacing:.01em;}
+.cc-info-wrap{position:relative;display:inline-flex;align-items:center;margin-left:6px;}
+/* Invisible bridge so the popup stays open while the cursor travels from the
+   icon down into the box. */
+.cc-info-wrap:hover::after{content:"";position:absolute;top:12px;left:-16px;
+  width:360px;height:16px;}
+.cc-info{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;
+  border-radius:50%;background:var(--border,#c8c8c8);color:var(--canvas-elevated,#fff);
+  font-size:10px;font-weight:700;font-style:italic;font-family:Georgia,'Times New Roman',serif;
+  line-height:1;cursor:help;}
+.cc-info-wrap:hover .cc-info{background:var(--cc-accent,#c99a1f);}
+.cc-info-pop{position:absolute;top:24px;left:-10px;z-index:60;width:340px;max-height:64vh;
+  overflow-y:auto;background:var(--canvas,#fff);border:1px solid var(--border,#dcdcdc);
+  border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.20);padding:14px 16px;
+  font-weight:400;font-style:normal;font-size:.8rem;line-height:1.5;letter-spacing:normal;
+  text-align:left;opacity:0;visibility:hidden;transform:translateY(-4px);
+  transition:opacity .12s ease,transform .12s ease;pointer-events:none;}
+.cc-info-wrap:hover .cc-info-pop{opacity:1;visibility:visible;transform:translateY(0);
+  pointer-events:auto;}
+.cc-info-pop h4{margin:0 0 8px;font-size:1.05em;font-weight:800;}
+.cc-info-pop p{margin:0 0 8px;opacity:.85;}
+.cc-info-pop code{background:var(--canvas-elevated,#eef0f2);padding:1px 5px;border-radius:5px;
+  font-size:.92em;white-space:nowrap;}
+.cc-info-empty{opacity:.6;font-style:italic;}
+.cc-info-elo-list{margin-top:4px;}
+.cc-info-elo-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  padding:4px 0;border-top:1px solid var(--border,#eee);}
+.cc-info-elo-row.avg{border-top:2px solid var(--cc-accent,#c99a1f);font-weight:800;margin-top:2px;
+  padding-top:6px;}
+.cc-info-elo-name{opacity:.9;}
+.cc-info-elo-sub{opacity:.5;}
+.cc-info-elo-v{font-weight:700;font-variant-numeric:tabular-nums;}
+/* Per-topic Elo chip + hover card on concept cards. */
+.cc-concept{overflow:visible;}
+.cc-elo-badge{margin-left:auto;}
+.cc-elo-chip{display:inline-flex;align-items:center;justify-content:center;min-width:34px;
+  padding:2px 8px;border-radius:999px;font-size:.78em;font-weight:800;
+  font-variant-numeric:tabular-nums;cursor:help;color:var(--fg);
+  background:color-mix(in srgb,var(--cc-accent,#c99a1f) 16%,transparent);
+  border:1px solid color-mix(in srgb,var(--cc-accent,#c99a1f) 40%,transparent);}
+.cc-elo-badge:hover .cc-elo-chip{background:color-mix(in srgb,var(--cc-accent,#c99a1f) 30%,transparent);}
+/* Anchor this card's popup to the right edge (the chip sits on the right). */
+.cc-elo-badge .cc-info-pop{left:auto;right:-10px;}
+.cc-elo-badge:hover::after{left:auto;right:-16px;}
+/* Sub-concept breakdown (Progress / concept detail). */
+.cc-sub-list{margin:2px 0 18px;}
+.cc-sub-row{display:flex;align-items:center;gap:12px;padding:9px 2px;
+  border-top:1px solid var(--border,#eee);}
+.cc-sub-row .cc-bar{flex:0 0 90px;}
+.cc-sub-name{flex:1;font-weight:600;display:flex;flex-direction:column;gap:1px;}
+.cc-sub-lvl{opacity:.55;font-size:.8em;font-weight:500;}
+.cc-sub-elo{font-weight:800;font-variant-numeric:tabular-nums;min-width:44px;text-align:right;}
 .cc-score-v{font-size:2.1em;font-weight:800;line-height:1.05;}
 .cc-score-locked-v{font-size:1.4em;font-weight:800;opacity:.55;margin:2px 0;}
 .cc-score-range{font-weight:600;opacity:.65;font-size:.86em;}

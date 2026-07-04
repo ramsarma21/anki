@@ -7,13 +7,13 @@ Memory (Step 1) is self-report-driven and left to FSRS. This surface drives the
 second, independent axis: objective performance on application questions.
 
 It renders as a full-screen in-app page (its own main-window state), not a
-popup dialog, so it matches the rest of the MeerCAT UI. The backend builds an
-adaptive, stratified test (calibration checks on high-confidence-but-untested
-concepts first, remediation on weak ones, and misconception traps once a concept
-looks mastered). Each answered question is sent back to the backend, which
-updates the concept's proficiency (Elo). Only objective correctness moves that
-score — this UI never sends a self-report, and answer time and keystroke
-activity are not collected.
+popup dialog, so it matches the rest of the MeerCAT UI. The backend builds a
+fresh, weak-first test (mostly plain "core" items near ~80% success on your
+weakest studied concepts, with some harder "stretch" probes and a few easy
+"review" checks). Each answered question is sent back to the backend, which
+updates every concept the item is tagged with (a multi-concept item updates
+each). Only objective correctness moves that score — this UI never sends a
+self-report, and answer time and keystroke activity are not collected.
 
 When the test finishes, a conservative *mixer* reintroduces cards from concepts
 whose objective proficiency is low, using Anki's supported `set_due_date`
@@ -25,10 +25,13 @@ from __future__ import annotations
 
 import html
 import random
+import traceback
 from dataclasses import dataclass
 from typing import Any
 
+from anki import confidence_pb2
 from anki.cards import CardId
+from aqt import meercat_ai
 from aqt.operations import CollectionOp
 from aqt.utils import tooltip
 
@@ -45,7 +48,6 @@ _MIX_MAX_CARDS = 12
 @dataclass
 class _Choice:
     text: str
-    misconception: str
     original_index: int
 
 
@@ -56,10 +58,21 @@ class _PresentedQuestion:
     subject: str
     topic: str
     difficulty: int
+    # SIRS/CARS skill ("S1" recall -> Memory Elo; else Reasoning Elo).
+    skill: str
+    # Answer-option count for the guessing-aware Elo (floor 1/k).
+    k_options: int
     stem: str
     choices: list[_Choice]
     correct_index: int  # original index of the correct choice
-    is_trap: bool
+    # Item rating on the 1000-3000 scale; the backend uses it to score the Elo
+    # step (0 => derive from tier).
+    target_elo: float
+    # Every concept this (possibly multi-concept) item is tagged with; the
+    # outcome updates each one as a full independent match.
+    buckets: list[str]
+    # Media filename of a deterministically-rendered figure (empty => text-only).
+    image: str
 
 
 class PracticeTest:
@@ -74,7 +87,10 @@ class PracticeTest:
         self._correct_count = 0
         self._selected = -1
         self._last_correct = False
-        self._last_chosen: _Choice | None = None
+        # Warn at most once per surface if saving an outcome ever fails.
+        self._record_warned = False
+        # Per-question outcomes for this attempt, persisted (synced) on finish.
+        self._outcomes: list[confidence_pb2.TestQuestionOutcome] = []
 
     # Lifecycle
     ##########################################################################
@@ -92,6 +108,8 @@ class PracticeTest:
         self._correct_count = 0
         self._answered = False
         self._selected = -1
+        self._outcomes = []
+        self._record_warned = False
         self._render()
 
     def _fetch_questions(self) -> list[_PresentedQuestion]:
@@ -100,6 +118,10 @@ class PracticeTest:
         except Exception as exc:
             tooltip(f"Could not build a practice test: {exc}", parent=self.mw)
             return []
+        # Replace baseline items with AI-authored, Elo-targeted, grounded ones
+        # where possible (concepts that have a real Elo). Never raises: any
+        # failure leaves the baseline item in place.
+        resp = meercat_ai.augment_test(self.mw, resp, 10)
         if not resp.questions:
             reason = resp.reason or "No questions available for your concepts yet."
             tooltip(reason, parent=self.mw, period=4000)
@@ -108,13 +130,15 @@ class PracticeTest:
         presented: list[_PresentedQuestion] = []
         for q in resp.questions:
             choices = [
-                _Choice(text=c.text, misconception=c.misconception, original_index=i)
-                for i, c in enumerate(q.choices)
+                _Choice(text=c.text, original_index=i) for i, c in enumerate(q.choices)
             ]
             if not choices:
-                # No renderable options (e.g. a future FRQ item) — skip for now.
+                # No renderable options — skip.
                 continue
             random.shuffle(choices)
+            # Every tagged concept (a multi-concept item lists 2-3); fall back to
+            # the primary bucket for a plain single-concept item.
+            buckets = [c.bucket for c in q.concepts] or [q.bucket]
             presented.append(
                 _PresentedQuestion(
                     question_id=q.id,
@@ -122,10 +146,14 @@ class PracticeTest:
                     subject=q.subject,
                     topic=q.topic,
                     difficulty=q.difficulty,
+                    skill=q.skill,
+                    k_options=q.k_options,
                     stem=q.stem,
                     choices=choices,
                     correct_index=q.correct_index,
-                    is_trap=q.is_trap,
+                    target_elo=q.target_elo,
+                    buckets=buckets,
+                    image=q.image,
                 )
             )
         return presented
@@ -138,12 +166,17 @@ class PracticeTest:
         total = len(self._questions)
 
         progress = f"Question {self._index + 1} of {total}"
-        if q.is_trap:
-            progress += " &middot; <span class='pt-trap'>misconception check</span>"
 
         topic = "{} &mdash; {}".format(
             html.escape(q.subject.replace("_", " ")),
             html.escape(q.topic.replace("_", " ")),
+        )
+        # Deterministically-rendered figure (never an AI-drawn image), served
+        # from the collection media folder. Empty for text-only items.
+        figure_html = (
+            f"<div class='pt-figure'><img src='{html.escape(q.image)}' alt='figure'></div>"
+            if q.image
+            else ""
         )
 
         choices_html = ""
@@ -194,6 +227,7 @@ class PracticeTest:
   <div class="pt-card">
     <div class="pt-topic">{topic}</div>
     <div class="pt-stem">{html.escape(q.stem)}</div>
+    {figure_html}
     <div class="pt-choices">{choices_html}</div>
     {feedback}
     {actions}
@@ -224,23 +258,17 @@ function ptSubmit(){{
     def _feedback(self, q: _PresentedQuestion) -> tuple[str, str]:
         if self._last_correct:
             return "ok", "Correct."
-        msg = "Not quite."
-        ch = self._last_chosen
-        if ch and ch.misconception:
-            # Name the misconception the distractor was mined from — the whole
-            # point of misconception-tagged distractors (FCI-style diagnosis).
-            msg += (
-                " That choice reflects a common misconception: "
-                f"{html.escape(ch.misconception)}."
+        # Plain MCQ feedback: just point to the right answer, no misconception
+        # labels or trap framing.
+        correct = next(
+            (c for c in q.choices if c.original_index == q.correct_index), None
+        )
+        if correct is not None:
+            return (
+                "bad",
+                f"Not quite — the correct answer is {html.escape(correct.text)}.",
             )
-        if q.is_trap:
-            # A confident slip on a spot-check: the highest-ROI moment to correct
-            # (hypercorrection), so make it land rather than glossing over it.
-            msg += (
-                " This was a spot-check on a concept you'd shown mastery of "
-                "— worth a careful second look."
-            )
-        return "bad", msg
+        return "bad", "Not quite."
 
     # Events
     ##########################################################################
@@ -267,29 +295,47 @@ function ptSubmit(){{
         chosen = q.choices[display_index]
         correct = chosen.original_index == q.correct_index
 
-        self._record_outcome(q, correct, chosen.misconception)
+        self._record_outcome(q, correct)
+        self._outcomes.append(
+            confidence_pb2.TestQuestionOutcome(
+                question_id=q.question_id,
+                bucket=q.bucket,
+                difficulty=q.difficulty,
+                skill=q.skill,
+                correct=correct,
+            )
+        )
         self._answered = True
         self._selected = display_index
         self._last_correct = correct
-        self._last_chosen = chosen
         if correct:
             self._correct_count += 1
         self._render()
 
-    def _record_outcome(
-        self, q: _PresentedQuestion, correct: bool, misconception: str
-    ) -> None:
+    def _record_outcome(self, q: _PresentedQuestion, correct: bool) -> None:
         try:
             self.mw.col._backend.record_question_outcome(
                 question_id=q.question_id,
                 correct=correct,
-                chosen_misconception="" if correct else misconception,
                 bucket=q.bucket,
                 difficulty=q.difficulty,
+                skill=q.skill,
+                k_options=q.k_options,
+                target_elo=q.target_elo,
+                buckets=q.buckets,
             )
-        except Exception:
-            # Never let recording interfere with the test flow.
-            pass
+        except Exception as exc:
+            # Recording must never crash the test flow, but a silent failure
+            # here previously hid a real bug (proficiency simply never moved).
+            # Surface it instead: log it and warn once so it's never invisible.
+            traceback.print_exc()
+            if not self._record_warned:
+                self._record_warned = True
+                tooltip(
+                    f"Couldn't save that answer to your proficiency: {exc}",
+                    parent=self.mw,
+                    period=5000,
+                )
 
     def _advance(self) -> None:
         if self._index < len(self._questions) - 1:
@@ -303,6 +349,8 @@ function ptSubmit(){{
     def _finish(self) -> None:
         total = len(self._questions)
         correct = self._correct_count
+        self._bump_tests_taken()
+        self._record_attempt(total, correct)
         self._run_mixer()
         self.mw.moveToState("dashboard")
         tooltip(
@@ -310,6 +358,30 @@ function ptSubmit(){{
             parent=self.mw,
             period=3000,
         )
+
+    def _bump_tests_taken(self) -> None:
+        """Increment the all-time completed-test counter (dashboard tile)."""
+        try:
+            taken = int(self.mw.col.get_config("meercatTestsTaken", 0) or 0)
+            self.mw.col.set_config("meercatTestsTaken", taken + 1)
+        except Exception:
+            pass
+
+    def _record_attempt(self, total: int, correct: int) -> None:
+        """Persist this attempt (what was asked + how it went) into the synced
+        collection config via the backend, so test history travels to every
+        client. Best-effort: a failure here never blocks finishing the test."""
+        if not self._outcomes:
+            return
+        try:
+            attempt = confidence_pb2.TestAttempt(
+                total=total,
+                correct=correct,
+                outcomes=self._outcomes,
+            )
+            self.mw.col._backend.record_test_attempt(attempt)
+        except Exception:
+            traceback.print_exc()
 
     # Mixer
     ##########################################################################
@@ -378,7 +450,6 @@ _CSS = """
   transition:background .12s;}
 .pt-back:hover{background:color-mix(in srgb,currentColor 7%,transparent);}
 .pt-progress{opacity:.6;font-size:.9em;font-weight:600;}
-.pt-trap{color:var(--meercat-gold,#c99a1f);font-weight:700;}
 .pt-card{max-width:820px;margin:0 auto;border-radius:20px;padding:30px 32px 24px;
   box-sizing:border-box;width:100%;
   background:var(--canvas-elevated,#ffffff);
@@ -387,6 +458,9 @@ _CSS = """
 .pt-topic{font-weight:700;font-size:.92em;opacity:.72;margin-bottom:8px;
   letter-spacing:.01em;}
 .pt-stem{font-size:1.35em;font-weight:600;line-height:1.45;margin:4px 0 24px;}
+.pt-figure{margin:0 0 22px;text-align:center;}
+.pt-figure img{max-width:100%;height:auto;border-radius:12px;
+  border:1px solid var(--border,#e6e6e6);background:#fff;padding:8px;}
 .pt-choices{display:flex;flex-direction:column;gap:11px;}
 .pt-choice{display:flex;align-items:center;gap:14px;width:100%;box-sizing:border-box;
   text-align:left;font:inherit;font-size:1.03em;color:inherit;cursor:pointer;

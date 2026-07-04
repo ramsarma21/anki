@@ -1,0 +1,27 @@
+# MeerCAT itemgen — ingestion dependencies (Phase: 230 exemplar ingest)
+pymupdf>=1.24          # fitz: render PDF pages to images
+openai>=1.40           # OpenAI vision (extraction)
+anthropic>=0.34        # Anthropic vision (cross-check)
+python-dotenv>=1.0     # load itemgen/.env
+rapidfuzz>=3.9         # fuzzy match answer-key text <-> question stem
+pydantic>=2.7          # typed exemplar schema
+pillow>=10.0           # image handling
+datasets>=2.19         # load L5 + external QA sources from Hugging Face (SPEC §16, §8.5)
+trafilatura>=1.12      # clean main-text extraction for corpus fetch (SPEC §4.2)
+
+# --- full pipeline stack (VERIFIED working via itemgen.preflight, SPEC §1.5) ---
+sentence-transformers>=3.2   # bge-large embeddings + bge-reranker CrossEncoder (RAG §4)
+chromadb>=0.5                # local vector index
+rank-bm25>=0.2               # lexical retrieval for hybrid RAG
+transformers>=4.45           # DeBERTa-v3-MNLI entailment
+torch>=2.4
+sentencepiece>=0.2           # REQUIRED tokenizer for bge-reranker (XLM-R) + DeBERTa-v3 (found in preflight)
+sympy>=1.13                  # symbolic solver
+pint>=0.24                   # units
+scipy>=1.14                  # stats
+scikit-learn>=1.5
+rdkit>=2024.3                # chemistry structures + substructure
+matplotlib>=3.9              # deterministic figures + read-back
+schemdraw>=0.19              # circuit diagrams (also needs system `dot` for graphviz)
+graphviz>=0.20               # pathway/pedigree DAGs (needs `brew install graphviz`)
+girth>=0.8                   # Rasch/IRT calibration

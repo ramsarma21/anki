@@ -1,0 +1,4 @@
+module Ankiffi {
+    header "ankiffi.h"
+    export *
+}

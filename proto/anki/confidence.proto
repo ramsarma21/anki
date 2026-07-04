@@ -12,9 +12,9 @@ import "anki/generic.proto";
 // Two parallel, independent channels (False Confidence Fix):
 //
 //   * MEMORY / CONFIDENCE — self-report only. The student's 1-10 rating drives
-//     FSRS scheduling exactly as before; we read it back from the native revlog.
-//     No behavioral inference: answer time and keystroke activity are NOT
-//     collected and NEVER affect confidence.
+//     FSRS scheduling exactly as before; we read it back from the native
+//     revlog. No behavioral inference: answer time and keystroke activity are
+//     NOT collected and NEVER affect confidence.
 //   * PROFICIENCY — objective only. Correctness on application questions drives
 //     a per-concept Elo score. Nothing self-reported can move it.
 //
@@ -34,16 +34,23 @@ service ConfidenceService {
   // per-concept proficiency (Elo) score.
   rpc RecordQuestionOutcome(RecordQuestionOutcomeRequest)
       returns (QuestionOutcome);
+  // Persist one completed practice-test attempt (what was asked + how it went)
+  // into the synced collection config, so a student's test history travels to
+  // every client exactly like decks, notes, and scheduling do.
+  rpc RecordTestAttempt(TestAttempt) returns (generic.Empty);
+  // List completed practice-test attempts, most recent first.
+  rpc ListTestAttempts(generic.Empty) returns (TestAttemptList);
 }
 
 service BackendConfidenceService {}
 
-// Per-concept-bucket aggregate for the dashboard. Memory and proficiency are
-// reported side by side as two independent channels.
+// Per-TOPIC aggregate for the dashboard (Subject::Topic). Each topic rolls up
+// one or more sub-concepts (leaf tags). Memory and proficiency are reported
+// side by side as two independent channels.
 message ConceptStat {
-  string bucket = 1;   // full key, e.g. "tag:MileDown::Biochemistry::Enzymes"
+  string bucket = 1;   // topic key, e.g. "tag:MileDown::Biochemistry::Enzymes"
   string subject = 2;  // top concept level (display)
-  string topic = 3;    // leaf concept level (display)
+  string topic = 3;    // topic level (display)
   uint32 card_count = 4;
   uint32 review_count = 5;  // native revlog reviews in the bucket
   // Memory / confidence channel (self-report, from the native revlog ease).
@@ -52,12 +59,62 @@ message ConceptStat {
   double memory = 8;  // FSRS retrievability mapped to 1-10
   bool has_memory = 9;
   // Proficiency channel (objective application-question performance).
-  double proficiency = 10;         // estimated accuracy at medium difficulty, 0-100
-  bool has_proficiency = 11;       // false until >=1 objective question answered
-  uint32 questions_answered = 12;  // objective questions answered in the bucket
+  double proficiency = 10;  // estimated accuracy at reference difficulty, 0-100
+  bool has_proficiency = 11;  // false until >=1 objective question answered
+  uint32 questions_answered = 12;  // objective questions answered in the topic
   // Dual-mastery gate: memory mastery AND proficiency mastery AND the student's
   // self-report concurs. Drives progression to harder questions.
   bool mastered = 13;
+  // Topic Elo: the evidence-weighted (by questions answered) mean of the Elos
+  // of its sub-concepts that have a value (~700..1900). 0 when has_proficiency
+  // is false. The aggregate "Proficiency Elo" tile is the mean of these topic
+  // Elos across topics that have a value.
+  double elo = 14;
+  // Conceptual level label for this topic's Elo (e.g. "Analysis"). Empty until
+  // has_proficiency.
+  string level = 15;
+  // Per-sub-concept breakdown (leaf tags under this topic), each with its own
+  // Elo. Shown in the Progress tab and in a dashboard hover card.
+  repeated SubconceptStat subconcepts = 16;
+  // Two-Elo breakdown (the `elo` field above is the TOTAL proficiency P, the
+  // front-page number used for skill determination). Memory (Knowledge) is fed
+  // by flashcards (capped ~1000) + recall questions; Reasoning is fed by
+  // application questions (up to 3000). P is an inverse-variance blend that
+  // starts memory-weighted and becomes reasoning-weighted with practice.
+  double memory_elo = 17;
+  bool has_memory_elo = 18;
+  double reasoning_elo = 19;
+  bool has_reasoning = 20;  // >=1 reasoning question answered
+  uint32 knowledge_answered = 21;
+  uint32 reasoning_answered = 22;
+  // Current skill-ladder rung for this topic (1..6), from TOTAL P gated by the
+  // per-component eligibility floors. 0 when no data.
+  uint32 rung = 23;
+}
+
+// One sub-concept (leaf tag) under a topic, with its own objective Elo. This is
+// the finest level at which proficiency is actually tracked; topics roll these
+// up.
+message SubconceptStat {
+  string bucket =
+      1;  // full leaf key, e.g. "tag:MileDown::Biochemistry::Enzymes::Kinetics"
+  string name = 2;         // display leaf name, e.g. "Kinetics"
+  double elo = 3;          // raw Elo (~700..1900); 0 when has_elo is false
+  bool has_elo = 4;        // false until >=1 objective question answered
+  double proficiency = 5;  // estimated accuracy at reference difficulty, 0-100
+  uint32 questions_answered = 6;
+  bool mastered = 7;  // dual-mastery gate at the sub-concept level
+  string level =
+      8;  // conceptual level label for this Elo (empty until has_elo)
+  double memory =
+      9;  // FSRS retrievability mapped to 1-10 (0 when has_memory false)
+  bool has_memory = 10;
+  // Two-Elo breakdown (the `elo` field above is the TOTAL proficiency P).
+  double memory_elo = 11;
+  bool has_memory_elo = 12;
+  double reasoning_elo = 13;
+  bool has_reasoning = 14;
+  uint32 rung = 15;
 }
 
 // One of the three scores. Honors the give-up rule: when has_value is false the
@@ -83,35 +140,62 @@ message ConceptOverviewResponse {
   uint32 concepts_studied = 8;  // buckets with >=1 review
 }
 
-// --- Proficiency: objective application questions ---
-
-enum QuestionKind {
-  QUESTION_KIND_MC = 0;   // multiple choice
-  QUESTION_KIND_FRQ = 1;  // free response (secondary evidence)
-}
+// --- Proficiency: objective application questions (all MCAT items are MCQ) ---
 
 // One answer choice for an MC question. A non-empty `misconception` marks the
-// choice as a diagnostic distractor mined from a known misconception (FCI-style):
-// choosing it tells us *which* misconception fired, not just that the answer was
-// wrong. The correct choice has an empty `misconception`.
+// choice as a diagnostic distractor mined from a known misconception
+// (FCI-style): choosing it tells us *which* misconception fired, not just that
+// the answer was wrong. The correct choice has an empty `misconception`.
 message Choice {
   string text = 1;
   string misconception = 2;
 }
 
+// One concept a question is tagged with. A question usually has exactly one,
+// but a realistic multi-concept (integrated) MCAT item tags every concept it
+// draws on; answering it updates each concept's Elo independently.
+message QuestionConcept {
+  string bucket = 1;  // leaf bucket key, e.g. "tag:MileDown::Biochem::Enzymes"
+  string subject = 2;
+  string topic = 3;
+  string subconcept = 4;
+}
+
 message Question {
   int64 id = 1;
-  string bucket = 2;      // concept bucket key, e.g. "tag:MileDown::Biochem::Enzymes"
-  string subject = 3;     // display subject
-  string topic = 4;       // display leaf topic
-  uint32 difficulty = 5;  // 1 (easiest) .. 5 (hardest)
-  QuestionKind kind = 6;
+  string bucket = 2;   // primary sub-concept bucket key, e.g.
+                       // "tag:MileDown::Biochem::Enzymes::Kinetics"
+  string subject = 3;  // display subject
+  string topic = 4;    // display topic
+  // Legacy difficulty band 1..5 (kept for bank compatibility; the authoritative
+  // skill-demand is `target_elo`). All MCAT items are multiple choice.
+  uint32 difficulty = 5;
+  reserved 6;  // was QuestionKind kind (removed: MCAT is all MCQ)
   string stem = 7;
-  repeated Choice choices = 8;  // MC options (empty for FRQ)
-  uint32 correct_index = 9;     // index of the correct choice (MC)
-  // True when this item is a deliberate misconception spot-check surfaced after
-  // apparent mastery, to guard against overconfident slips.
+  repeated Choice choices = 8;  // MC options
+  uint32 correct_index = 9;     // index of the correct choice
+  // Deprecated: misconception "trap" items are no longer generated. Kept for
+  // back-compat; always false.
   bool is_trap = 10;
+  string subconcept = 11;  // display sub-concept (leaf under the topic)
+  // Item rating on the 1000-3000 Elo scale. Bank items derive it from their
+  // tier; AI items set it directly. 0 => derive from (kind, difficulty).
+  double target_elo = 12;
+  // All concepts this item is tagged with (>=1; concepts[0] mirrors the primary
+  // bucket above). A multi-concept item lists 2-3; answering updates each.
+  repeated QuestionConcept concepts = 13;
+  // Media filename of a deterministically-rendered figure (empty => text-only).
+  // Never an AI-drawn image: figures come from typed specs via validated
+  // scientific renderers, and an item is dropped rather than shown with a
+  // possibly-wrong image.
+  string image = 14;
+  // SIRS/CARS skill this item exercises: "S1" (Knowledge/recall) feeds the
+  // Memory Elo; "S2"/"S3"/"S4"/"CARS_F"/"CARS_W"/"CARS_B" feed the Reasoning
+  // Elo. Empty => treated as "S2" (reasoning) by default.
+  string skill = 15;
+  // Number of answer options (for the guessing-aware expected score, floor
+  // 1/k). 0 => derived from choices.len() (or 4 if unknown).
+  uint32 k_options = 16;
 }
 
 message GenerateTestRequest {
@@ -128,17 +212,66 @@ message GeneratedTest {
 message RecordQuestionOutcomeRequest {
   int64 question_id = 1;
   bool correct = 2;
-  // Misconception label of the distractor chosen when wrong (empty otherwise).
+  // Deprecated: misconceptions are no longer used. Kept for back-compat.
   string chosen_misconception = 3;
   // Echoed from the presented Question so the backend needn't re-derive them.
   string bucket = 4;
   uint32 difficulty = 5;
+  reserved 6;  // was QuestionKind kind (removed: MCAT is all MCQ)
+  // Item rating (skill_demand `b`) actually used (0 => derive from
+  // kind+difficulty). AI/vetted items set this so their real skill-demand
+  // drives the Elo step. Stored per outcome so replay is stable across bank
+  // recalibrations.
+  double target_elo = 7;
+  // Every concept this (possibly multi-concept) item is tagged with; each is
+  // updated as its own full independent match. Empty => just [bucket].
+  repeated string buckets = 8;
+  // Skill exercised: "S1" routes to the Memory Elo; anything else (or empty)
+  // routes to the Reasoning Elo.
+  string skill = 9;
+  // Answer-option count for the guessing-aware expected score (0 => 4).
+  uint32 k_options = 10;
 }
 
 message QuestionOutcome {
   string bucket = 1;
-  double proficiency = 2;      // estimated accuracy at medium difficulty, 0-100
+  double proficiency = 2;  // estimated accuracy at reference difficulty, 0-100
   uint32 questions_answered = 3;
   // Next difficulty we'd probe for this concept (adaptive escalation), 1..5.
   uint32 next_difficulty = 4;
+  // TOTAL proficiency P after this answer, and which axis was updated
+  // ("memory" for S1, else "reasoning"), plus the resulting ladder rung.
+  double total_elo = 5;
+  string updated_axis = 6;
+  uint32 rung = 7;
+}
+
+// --- Synced practice-test history ---
+
+// One answered question within a completed test attempt. Enough to reconstruct
+// what was asked and how the student did (so history is portable across
+// clients), without embedding full question text.
+message TestQuestionOutcome {
+  int64 question_id = 1;
+  string bucket = 2;  // sub-concept bucket key
+  uint32 difficulty = 3;
+  reserved 4;  // was QuestionKind kind (removed: MCAT is all MCQ)
+  bool correct = 5;
+  // Misconception label of the distractor chosen when wrong (empty otherwise).
+  string chosen_misconception = 6;
+  // SIRS/CARS skill exercised (routes memory vs reasoning on replay).
+  string skill = 7;
+}
+
+// One completed practice-test attempt, stored in the synced collection config.
+message TestAttempt {
+  string id = 1;           // stable id (assigned by the backend if empty)
+  int64 timestamp_ms = 2;  // completion time (assigned by the backend if 0)
+  uint32 total = 3;        // questions asked
+  uint32 correct = 4;      // questions answered correctly
+  repeated TestQuestionOutcome outcomes = 5;
+}
+
+message TestAttemptList {
+  repeated TestAttempt attempts = 1;  // most recent first
 }

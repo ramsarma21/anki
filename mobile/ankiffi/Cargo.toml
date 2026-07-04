@@ -1,0 +1,22 @@
+# C-ABI FFI shim around the Anki backend, for the iOS (Swift) frontend.
+# Mirrors pylib/rsbridge (PyO3) and rsdroid (JNI), but over a plain C ABI so
+# Swift can call the SAME backend (incl. the MeerCAT `confidence` service +
+# embedded question bank + Elo + sync). Build as a static lib and package into
+# an .xcframework (see mobile/MeerCAT/README_iOS.md).
+[package]
+name = "ankiffi"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "ankiffi"
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+anki.workspace = true
+# Unify tokio's io-util feature into the shared build so anki's sync/updates
+# (write_all/read_to_end/flush) compile when anki is pulled by this lean crate.
+tokio = { workspace = true, features = ["io-util"] }

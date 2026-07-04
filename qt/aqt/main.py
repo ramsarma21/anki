@@ -669,6 +669,8 @@ class AnkiQt(QMainWindow):
             self.update_undo_actions()
             gui_hooks.collection_did_load(self.col)
             self.apply_collection_options()
+            self._ensure_high_daily_limits()
+            self._ensure_fsrs_enabled()
             self.moveToState("dashboard")
         except Exception:
             # dump error to stderr so it gets picked up by errors.py
@@ -744,6 +746,69 @@ class AnkiQt(QMainWindow):
         aqt.sound.av_player.interrupt_current_audio = self.col.get_config_bool(
             Config.Bool.INTERRUPT_AUDIO_WHEN_ANSWERING
         )
+
+    # MeerCAT: daily new/review limits are effectively disabled so studying is
+    # never gated by the "finished for now" wall. We only touch scheduling
+    # limits (never card data or the FSRS grade history), and only write when a
+    # preset is actually below the target, to avoid needless sync churn.
+    _MEERCAT_DAILY_LIMIT = 5000
+
+    def _ensure_high_daily_limits(self) -> None:
+        try:
+            for conf in self.col.decks.all_config():
+                changed = False
+                for key in ("new", "rev"):
+                    section = conf.get(key)
+                    if isinstance(section, dict) and section.get("perDay", 0) < (
+                        self._MEERCAT_DAILY_LIMIT
+                    ):
+                        section["perDay"] = self._MEERCAT_DAILY_LIMIT
+                        changed = True
+                if changed:
+                    self.col.decks.update_config(conf)
+        except Exception:
+            # Never let a limit tweak block startup.
+            traceback.print_exc()
+
+    def _ensure_fsrs_enabled(self) -> None:
+        """Turn FSRS on collection-wide the first time we load a collection with
+        it off, so the memory channel has real retrievability data and the app
+        behaves as designed. This runs the standard deck-config update (the same
+        path as the deck options 'Save'), which also recomputes memory states
+        for every existing card. It's guarded on the `fsrs` config, so it only
+        happens once."""
+        from anki.decks import (
+            DeckId,
+            UpdateDeckConfigs,
+        )
+
+        try:
+            if self.col.get_config("fsrs", False):
+                return
+            target = DeckId(1)  # the built-in Default deck
+            cfu = self.col.decks.get_deck_configs_for_update(target)
+            configs = [cwe.config for cwe in cfu.all_config]
+            if not configs:
+                return
+            # The target deck is reassigned to whichever config comes last; keep
+            # its own config last so no deck->preset assignment actually changes.
+            current_id = cfu.current_deck.config_id
+            configs.sort(key=lambda c: c.id == current_id)
+            req = UpdateDeckConfigs(
+                target_deck_id=target,
+                configs=configs,
+                card_state_customizer=cfu.card_state_customizer,
+                limits=cfu.current_deck.limits,
+                new_cards_ignore_review_limit=cfu.new_cards_ignore_review_limit,
+                apply_all_parent_limits=cfu.apply_all_parent_limits,
+                fsrs=True,
+                fsrs_reschedule=True,
+                fsrs_health_check=False,
+            )
+            self.col.decks.update_deck_configs(req)
+        except Exception:
+            # FSRS enablement is best-effort; never block startup.
+            traceback.print_exc()
 
     # Auto-optimize
     ##########################################################################
