@@ -6,9 +6,11 @@ from __future__ import annotations
 import enum
 import gc
 import os
+import random
 import re
 import signal
 import sys
+import time
 import traceback
 import weakref
 from argparse import Namespace
@@ -31,6 +33,7 @@ from anki.decks import DeckDict, DeckId
 from anki.hooks import runHook
 from anki.notes import NoteId
 from anki.sound import AVTag, SoundOrVideoTag
+from anki.sync import SyncOutput
 from anki.utils import (
     dev_mode,
     ids2str,
@@ -81,6 +84,12 @@ from aqt.utils import (
 from aqt.webview import AnkiWebView, AnkiWebViewKind
 
 install_pylib_legacy()
+
+# Near-real-time background collection sync cadence. Poll pulls remote changes
+# as fast as the mobile app does; the debounce delays the push until a moment
+# after the last review answer.
+LIVE_SYNC_POLL_SECS = 3
+LIVE_SYNC_DEBOUNCE_MS = 2500
 
 MainWindowState = Literal[
     "startup",
@@ -874,6 +883,8 @@ class AnkiQt(QMainWindow):
         self.bottomWeb.setVisible(False)
 
     def _practiceTestCleanup(self, newState: MainWindowState) -> None:
+        # Pause any unfinished test so leaving the surface resumes, not restarts.
+        self.practiceTest.pause_if_active()
         self.toolbarWeb.setVisible(True)
         self.bottomWeb.setVisible(True)
 
@@ -1247,6 +1258,145 @@ title="{}" {}>{}</button>""".format(
             and not self.safeMode
             and not self.restoring_backup
         )
+
+    # Near-real-time collection sync
+    ##########################################################################
+    # A quiet, dialog-free background sync so the desktop and other devices
+    # (e.g. the MeerCAT mobile app) stay in near-real-time lockstep: local
+    # reviews are pushed a couple of seconds after you answer, and remote
+    # changes are pulled on a short poll. Full syncs (which need confirmation)
+    # and errors are left to the interactive Sync button.
+
+    def _setup_live_collection_sync(self) -> None:
+        self._live_sync_running = False
+        self._interactive_sync_active = False
+        # Jitter + backoff so this client and other devices (e.g. the mobile app)
+        # don't poll in lock-step and collide on AnkiWeb's single-sync lock
+        # ("only one copy can sync"). We gate the poll on a monotonic deadline
+        # that gets pushed out after every attempt: a small random jitter on
+        # success (to desync from other devices) and exponential backoff on
+        # failure (to let the other device's session finish before we retry).
+        self._sync_next_allowed = 0.0
+        self._sync_backoff = 0
+        # Debounce pushes so rapid reviewing triggers a single sync once you pause.
+        self._live_sync_debounce = QTimer(self)
+        self._live_sync_debounce.setSingleShot(True)
+        self._live_sync_debounce.setInterval(LIVE_SYNC_DEBOUNCE_MS)
+        qconnect(
+            self._live_sync_debounce.timeout,
+            lambda: self.background_collection_sync("post-review"),
+        )
+        gui_hooks.reviewer_did_answer_card.append(
+            lambda *_: self._live_sync_debounce.start()
+        )
+        # Don't run our background sync on top of an interactive one.
+        gui_hooks.sync_will_start.append(self._on_interactive_sync_will_start)
+        gui_hooks.sync_did_finish.append(self._on_interactive_sync_did_finish)
+
+    def _on_interactive_sync_will_start(self) -> None:
+        self._interactive_sync_active = True
+
+    def _on_interactive_sync_did_finish(self) -> None:
+        self._interactive_sync_active = False
+
+    def on_live_collection_sync_timer(self) -> None:
+        self.background_collection_sync("periodic")
+
+    def background_collection_sync(self, reason: str) -> None:
+        "Quiet collection sync in the background; a no-op unless it's safe."
+        if self._live_sync_running or self._interactive_sync_active:
+            return
+        # Respect jitter/backoff: skip until the next allowed sync time so we
+        # don't hammer the server while another device holds the sync lock.
+        if time.monotonic() < self._sync_next_allowed:
+            return
+        if not self.pm.auto_syncing_enabled() or not self._can_sync_unattended():
+            return
+        if self.col is None:
+            return
+        auth = self.pm.sync_auth()
+        if not auth:
+            return
+
+        self._live_sync_running = True
+        mod_before = self.col.mod
+
+        def task() -> SyncOutput:
+            # Collection only; media keeps to its own periodic timer.
+            return self.col.sync_collection(auth, False)
+
+        def on_done(fut: Future) -> None:
+            self._live_sync_running = False
+            try:
+                out: SyncOutput = fut.result()
+            except Exception as err:
+                self._schedule_next_sync(ok=False)
+                self._handle_live_sync_error(err)
+                return
+            # The request itself succeeded (even if it reports a full sync is
+            # required); clear any backoff and resume the normal jittered cadence.
+            self._schedule_next_sync(ok=True)
+            # The collection may have been closed while the sync was in flight
+            # (profile switch / shutdown); bail rather than touch a dead handle.
+            if self.col is None:
+                return
+            # Never let post-sync bookkeeping escape into the Qt event loop.
+            try:
+                if out.new_endpoint:
+                    self.pm.set_current_sync_url(out.new_endpoint)
+                self.pm.set_host_number(out.host_number)
+                # A full sync can't be applied silently — leave it for the Sync button.
+                if out.required != out.NO_CHANGES:
+                    return
+                # Refresh the UI only if remote changes actually landed, and never
+                # tear down an in-progress review.
+                if self.col.mod != mod_before:
+                    # sync may have changed the scheduler version.
+                    self.col._load_scheduler()
+                    self._apply_live_sync_refresh()
+            except Exception as err:
+                print(f"background sync refresh skipped: {err}")
+
+        self.taskman.run_in_background(task, on_done)
+
+    def _schedule_next_sync(self, *, ok: bool) -> None:
+        """Push out the next allowed background sync. On success, add a small
+        random jitter so this client drifts out of lock-step with other devices
+        (preventing simultaneous hits on AnkiWeb's single-sync lock). On failure,
+        back off exponentially (with jitter, capped) so the other device's sync
+        session has time to finish before we retry."""
+        if ok:
+            self._sync_backoff = 0
+            delay = random.uniform(0.5, 2.5)
+        else:
+            self._sync_backoff = min(self._sync_backoff + 1, 5)
+            delay = min(LIVE_SYNC_POLL_SECS * (2**self._sync_backoff), 60)
+            delay += random.uniform(0, 3)
+        self._sync_next_allowed = time.monotonic() + delay
+
+    def _apply_live_sync_refresh(self) -> None:
+        if self.col is None:
+            return
+        self.col.models._clear_cache()
+        # Only re-render passive, safe-to-refresh screens. Never reset while the
+        # user is reviewing/editing — just flag a refresh for the next transition.
+        if self.state == "dashboard":
+            self.dashboard.live_refresh()
+        elif self.state == "overview":
+            self.overview.refresh()
+        elif self.state == "deckBrowser":
+            self.deckBrowser.refresh()
+        else:
+            self.flags.require_refresh()
+
+    def _handle_live_sync_error(self, err: Exception) -> None:
+        from anki.errors import SyncError, SyncErrorKind
+
+        # Expired/invalid key: drop it so the Sync button prompts a re-login.
+        if isinstance(err, SyncError) and err.kind is SyncErrorKind.AUTH:
+            self.pm.clear_sync_auth()
+        # Otherwise stay quiet; the interactive Sync button surfaces real errors.
+        print(f"background sync failed: {err}")
 
     # legacy
     def _sync(self) -> None:
@@ -1648,6 +1798,17 @@ title="{}" {}>{}</button>""".format(
         self.progress.timer(
             5 * 60 * 1000, self.on_periodic_sync_timer, True, parent=self
         )
+        # poll for remote collection changes so other devices (e.g. the mobile
+        # app) appear here within seconds; local changes are pushed promptly by
+        # the post-review trigger set up below.
+        self.progress.timer(
+            LIVE_SYNC_POLL_SECS * 1000,
+            self.on_live_collection_sync_timer,
+            True,
+            True,
+            parent=self,
+        )
+        self._setup_live_collection_sync()
         # periodic garbage collection
         self.progress.timer(
             15 * 60 * 1000, self.garbage_collect_now, True, False, parent=self

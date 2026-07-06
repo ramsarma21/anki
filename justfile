@@ -174,6 +174,16 @@ ci branch:
 complexipy-diff:
     {{ ninja }} check:complexipy-diff
 
+# MeerCAT: run the offline eval/proof suite (leakage, calibration, sync, crash, ablation, ...)
+evals:
+    {{ ninja }} pylib
+    PYTHONPATH=out/pylib:pylib out/pyenv/bin/python evals/run_all.py
+
+# MeerCAT: one-command speed benchmark on an N-card deck (Speedrun 7h/section 10; default 50k)
+bench cards="50000":
+    {{ ninja }} pylib
+    PYTHONPATH=out/pylib:pylib out/pyenv/bin/python evals/benchmark.py --cards {{ cards }}
+
 # Remove build outputs from out/ (pass keep-env to keep node_modules/pyenv); macOS/Linux
 clean *args:
     ./tools/clean {{ args }}

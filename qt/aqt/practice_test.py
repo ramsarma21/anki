@@ -27,6 +27,7 @@ import html
 import random
 import traceback
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from anki import confidence_pb2
@@ -73,6 +74,8 @@ class _PresentedQuestion:
     buckets: list[str]
     # Media filename of a deterministically-rendered figure (empty => text-only).
     image: str
+    # Provenance: "ai_solver" => solver-verified AI item (badged); else curated.
+    source: str = ""
 
 
 class PracticeTest:
@@ -91,13 +94,32 @@ class PracticeTest:
         self._record_warned = False
         # Per-question outcomes for this attempt, persisted (synced) on finish.
         self._outcomes: list[confidence_pb2.TestQuestionOutcome] = []
+        # Resume support: leaving a test mid-way pauses it (rather than
+        # discarding), so returning picks up the same questions where you left
+        # off. Per-question Elo is saved as you answer, independent of this.
+        self._paused = False
+        self._session_day: str | None = None
+        # Set by the dashboard before launching a daily mini-test; captured into
+        # _session_focus at fetch time so resume can't mis-attribute completion.
+        self._daily_focus: dict | None = None
+        self._session_focus: dict | None = None
 
     # Lifecycle
     ##########################################################################
 
     def show(self) -> None:
-        """Fetch a fresh test and render it, or bounce back to the dashboard."""
+        """Resume a paused test, or fetch a fresh one (else bounce to dashboard)."""
         self.web.set_bridge_command(self._link_handler, self)
+        # Resume an in-progress test that was exited without finishing, so leaving
+        # (e.g. back to the dashboard) never loses your place or makes you retake
+        # questions. Only resume the same day's session; a stale one is dropped.
+        if self._can_resume():
+            self._paused = False
+            self._render()
+            return
+        # Capture the entry's focus into the session now, so the (transient)
+        # _daily_focus can't later mis-mark a resumed plain test as the daily one.
+        self._session_focus = self._daily_focus
         questions = self._fetch_questions()
         if not questions:
             # _fetch_questions already explained why via a tooltip.
@@ -110,18 +132,56 @@ class PracticeTest:
         self._selected = -1
         self._outcomes = []
         self._record_warned = False
+        self._paused = False
+        self._session_day = date.today().isoformat()
         self._render()
 
+    def pause_if_active(self) -> None:
+        """Leaving the test surface: keep an unfinished test so returning resumes
+        it. Runs on every exit (in-page button, toolbar, or nav). A finished test
+        has already cleared its questions, so it is never re-paused here."""
+        if self._questions and self._index < len(self._questions):
+            self._paused = True
+
+    def _can_resume(self) -> bool:
+        """A same-day, unfinished test is paused and can be picked back up."""
+        return (
+            self._paused
+            and bool(self._questions)
+            and self._index < len(self._questions)
+            and self._session_day == date.today().isoformat()
+        )
+
+    def paused_progress(self) -> tuple[int, int] | None:
+        """(#answered, total) if a test is paused and resumable today, else None.
+        Lets the dashboard show a 'Resume' CTA that reflects saved progress."""
+        if self._can_resume():
+            return self._index, len(self._questions)
+        return None
+
     def _fetch_questions(self) -> list[_PresentedQuestion]:
+        # A daily-plan test focuses on that day's subject (weakest subtopics),
+        # with per-subtopic Elo-matched difficulty; a plain practice test does not.
+        focus = self._session_focus
+        n = int(focus.get("length", 10)) if focus else 10
         try:
-            resp = self.mw.col._backend.generate_proficiency_test(max_questions=10)
+            if focus:
+                resp = self.mw.col._backend.generate_proficiency_test(
+                    max_questions=n,
+                    focus_subject=focus.get("subject", ""),
+                    focus_ratio=float(focus.get("ratio", 0.7)),
+                )
+            else:
+                resp = self.mw.col._backend.generate_proficiency_test(
+                    max_questions=n, focus_subject="", focus_ratio=0.0
+                )
         except Exception as exc:
             tooltip(f"Could not build a practice test: {exc}", parent=self.mw)
             return []
         # Replace baseline items with AI-authored, Elo-targeted, grounded ones
         # where possible (concepts that have a real Elo). Never raises: any
         # failure leaves the baseline item in place.
-        resp = meercat_ai.augment_test(self.mw, resp, 10)
+        resp = meercat_ai.augment_test(self.mw, resp, n)
         if not resp.questions:
             reason = resp.reason or "No questions available for your concepts yet."
             tooltip(reason, parent=self.mw, period=4000)
@@ -154,6 +214,7 @@ class PracticeTest:
                     target_elo=q.target_elo,
                     buckets=buckets,
                     image=q.image,
+                    source=q.source,
                 )
             )
         return presented
@@ -171,6 +232,13 @@ class PracticeTest:
             html.escape(q.subject.replace("_", " ")),
             html.escape(q.topic.replace("_", " ")),
         )
+        # Clearly flag AI-generated (solver-verified) items vs curated ones.
+        badge = (
+            "<span class='pt-badge-ai' title='Auto-generated and solver-verified. "
+            "Difficulty is still calibrating from your answers.'>AI-generated</span>"
+            if q.source == "ai_solver"
+            else ""
+        )
         # Deterministically-rendered figure (never an AI-drawn image), served
         # from the collection media folder. Empty for text-only items.
         figure_html = (
@@ -178,6 +246,27 @@ class PracticeTest:
             if q.image
             else ""
         )
+
+        # Passage-based items (CARS, and any multi-paragraph stem) fold the whole
+        # source passage into the stem with the question as the final paragraph.
+        # Render the passage as its own scrollable block with real paragraph
+        # breaks, and the question distinctly below it, so the question is obvious
+        # instead of buried at the end of a wall of text.
+        stem_text = q.stem.strip()
+        if "\n\n" in stem_text:
+            passage, question = stem_text.rsplit("\n\n", 1)
+            paras = ""
+            for p in passage.split("\n\n"):
+                p = p.strip()
+                if p:
+                    paras += "<p>" + html.escape(p).replace("\n", "<br>") + "</p>"
+            stem_html = (
+                "<div class='pt-passage-label'>Passage</div>"
+                f"<div class='pt-passage'>{paras}</div>"
+                f"<div class='pt-question'>{html.escape(question.strip())}</div>"
+            )
+        else:
+            stem_html = f"<div class='pt-question'>{html.escape(stem_text)}</div>"
 
         choices_html = ""
         for i, ch in enumerate(q.choices):
@@ -225,8 +314,8 @@ class PracticeTest:
     <div class="pt-progress">{progress}</div>
   </div>
   <div class="pt-card">
-    <div class="pt-topic">{topic}</div>
-    <div class="pt-stem">{html.escape(q.stem)}</div>
+    <div class="pt-topic">{topic}{badge}</div>
+    <div class="pt-stem">{stem_html}</div>
     {figure_html}
     <div class="pt-choices">{choices_html}</div>
     {feedback}
@@ -275,6 +364,8 @@ function ptSubmit(){{
 
     def _link_handler(self, url: str) -> Any:
         if url == "pt:exit":
+            # Leaving pauses (not discards) via _practiceTestCleanup, so returning
+            # resumes where you left off. Answers are already saved as you go.
             self.mw.moveToState("dashboard")
         elif url.startswith("pt:submit:"):
             try:
@@ -317,6 +408,7 @@ function ptSubmit(){{
             self.mw.col._backend.record_question_outcome(
                 question_id=q.question_id,
                 correct=correct,
+                chosen_misconception="",  # deprecated/unused, but a required kwarg
                 bucket=q.bucket,
                 difficulty=q.difficulty,
                 skill=q.skill,
@@ -349,9 +441,25 @@ function ptSubmit(){{
     def _finish(self) -> None:
         total = len(self._questions)
         correct = self._correct_count
+        # Test is complete: clear resume state (and questions, so the leave-hook
+        # below never mistakes this finish for an exit and re-pauses it).
+        self._paused = False
+        self._session_day = None
+        self._questions = []
         self._bump_tests_taken()
         self._record_attempt(total, correct)
         self._run_mixer()
+        # Daily-plan mini-test finished: advance to the next focus subject's
+        # flashcards (near-exam days have several cycles), or mark the day done.
+        if self._session_focus:
+            try:
+                from aqt import study_plan
+
+                study_plan.advance_after_test(self.mw.col)
+            except Exception:
+                pass
+        self._session_focus = None
+        self._daily_focus = None
         self.mw.moveToState("dashboard")
         tooltip(
             f"Practice test complete: {correct}/{total} correct.",
@@ -457,7 +565,19 @@ _CSS = """
   box-shadow:0 12px 34px rgba(0,0,0,.06);}
 .pt-topic{font-weight:700;font-size:.92em;opacity:.72;margin-bottom:8px;
   letter-spacing:.01em;}
-.pt-stem{font-size:1.35em;font-weight:600;line-height:1.45;margin:4px 0 24px;}
+.pt-badge-ai{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:11px;
+  font-size:.74em;font-weight:800;letter-spacing:.02em;vertical-align:middle;cursor:help;
+  color:#7c3aed;background:rgba(124,58,237,.12);border:1px solid rgba(124,58,237,.4);}
+.pt-stem{margin:4px 0 22px;}
+.pt-passage-label{font-size:.72em;font-weight:800;letter-spacing:.06em;
+  text-transform:uppercase;opacity:.5;margin:0 2px 6px;}
+.pt-passage{max-height:40vh;overflow-y:auto;margin:0 0 18px;padding:16px 20px;
+  border:1px solid var(--border,#e6e6e6);border-radius:14px;
+  background:color-mix(in srgb,currentColor 3%,transparent);
+  font-size:1.02em;line-height:1.64;}
+.pt-passage p{margin:0 0 13px;}
+.pt-passage p:last-child{margin-bottom:0;}
+.pt-question{font-size:1.25em;font-weight:700;line-height:1.5;}
 .pt-figure{margin:0 0 22px;text-align:center;}
 .pt-figure img{max-width:100%;height:auto;border-radius:12px;
   border:1px solid var(--border,#e6e6e6);background:#fff;padding:8px;}

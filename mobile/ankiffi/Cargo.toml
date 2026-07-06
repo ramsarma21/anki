@@ -15,8 +15,11 @@ rust-version.workspace = true
 name = "ankiffi"
 crate-type = ["staticlib", "cdylib"]
 
+# native-tls resolves to Apple's Secure Transport on iOS (no OpenSSL/webpki to
+# bundle), so reqwest gets working HTTPS for AnkiWeb sync. The app target links
+# the Security framework this needs (see MeerCATApp/project.yml OTHER_LDFLAGS).
 [dependencies]
-anki.workspace = true
+anki = { workspace = true, features = ["native-tls"] }
 # Unify tokio's io-util feature into the shared build so anki's sync/updates
 # (write_all/read_to_end/flush) compile when anki is pulled by this lean crate.
 tokio = { workspace = true, features = ["io-util"] }

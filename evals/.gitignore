@@ -1,0 +1,5 @@
+# Cached benchmark fixtures (large, regenerated on demand by benchmark.py)
+.bench_fixture_*.anki2
+# matplotlib cache used by memory_calibration.py
+reports/.mpl/
+# Keep the JSON reports and the calibration PNG (the proof artifacts).

@@ -103,6 +103,31 @@ class DeckBrowser:
         # When set, the page shows the detailed hub for this topic (deck)
         # instead of the topic grid.
         self._hub_deck_id: DeckId | None = None
+        # CARS is a deck-less virtual topic; this flag makes its hub take over.
+        self._hub_cars: bool = False
+        # Advance the daily plan to the mini-test only when the "MeerCAT Today"
+        # flashcards are actually finished (not merely started) — so exiting early
+        # keeps the flashcards stage and returning resumes them.
+        gui_hooks.reviewer_will_end.append(self._on_meercat_review_ended)
+
+    def _on_meercat_review_ended(self) -> None:
+        col = self.mw.col
+        if col is None:
+            return
+        try:
+            cur = col.decks.current()
+            if not cur or cur.get("name") != "MeerCAT Today":
+                return
+            # Finished => no cards left in the focus deck; advance to the test and
+            # return to the dashboard (its Today's plan now shows the mini-test).
+            # Exited early (cards remain) => stay on flashcards to resume.
+            if col.sched._is_finished():
+                from aqt import study_plan
+
+                study_plan.set_stage(col, "test")
+                QTimer.singleShot(50, lambda: self.mw.moveToState("dashboard"))
+        except Exception:
+            pass
 
     def show(self) -> None:
         av_player.stop_and_clear_queue()
@@ -179,9 +204,15 @@ class DeckBrowser:
             self.mw.onOverview()
         elif cmd in ("decks", "hubback"):
             self._hub_deck_id = None
+            self._hub_cars = False
             self.refresh()
         elif cmd == "hub":
-            self._open_hub(DeckId(int(arg)))
+            if arg == "cars":
+                self._open_cars_hub()
+            else:
+                self._open_hub(DeckId(int(arg)))
+        elif cmd == "practice":
+            self.mw.moveToState("practiceTest")
         elif cmd == "hubstudy":
             self._study_subtopic(arg)
         elif cmd == "addcard":
@@ -239,6 +270,21 @@ class DeckBrowser:
 
     def __renderPage(self, offset: int | None) -> None:
         data = self._render_data
+        # CARS hub (deck-less virtual topic) takes over the page first.
+        if self._hub_cars:
+            self.web.stdHtml(
+                self._nav_html() + self._render_cars_hub(),
+                css=["css/deckbrowser.css"],
+                js=[
+                    "js/vendor/jquery.min.js",
+                    "js/vendor/jquery-ui.min.js",
+                    "js/deckbrowser.js",
+                ],
+                context=self,
+            )
+            self._drawButtons()
+            gui_hooks.deck_browser_did_render(self)
+            return
         # Detailed topic hub takes over the page when a topic is selected.
         if self._hub_deck_id is not None:
             node = self.mw.col.decks.find_deck_in_tree(data.tree, self._hub_deck_id)
@@ -293,7 +339,8 @@ class DeckBrowser:
 /* Command-center: demote the memory-only count columns to a secondary line. */
 td.count{opacity:.5;font-size:.85em;font-weight:500;}
 tr.deck:hover td.count{opacity:.85;}
-.cc-banner{max-width:720px;margin:6px auto 18px;padding:14px 18px;border-radius:14px;
+.cc-banner{max-width:min(1544px,calc(100% - 56px));margin:6px auto 18px;padding:14px 18px;
+  border-radius:14px;
   border:1px solid var(--border,#e0e0e0);background:var(--canvas-elevated,#f6f7f9);
   text-align:left;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
 .cc-banner-top{display:flex;align-items:center;gap:12px;margin-bottom:12px;}
@@ -349,14 +396,14 @@ tr.deck:hover td.count{opacity:.85;}
 
     _GRID_CSS = """
 <style>
-.dt-page{max-width:940px;margin:0 auto;padding:2px 18px 14px;
+.dt-page{max-width:1600px;margin:0 auto;padding:2px 28px 20px;
   font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
   color:var(--fg);}
 .dt-head{display:flex;align-items:baseline;gap:12px;margin:2px 4px 16px;}
 .dt-title{font-size:1.45em;font-weight:800;letter-spacing:.01em;}
 .dt-sub{opacity:.55;font-size:.9em;font-weight:600;}
 .dt-grid{display:grid;gap:16px;
-  grid-template-columns:repeat(auto-fill,minmax(238px,1fr));}
+  grid-template-columns:repeat(auto-fill,minmax(260px,1fr));}
 .dt-card{display:flex;flex-direction:column;gap:14px;text-align:left;cursor:pointer;
   font:inherit;color:inherit;border-radius:16px;padding:18px 18px 15px;
   background:var(--canvas-elevated,#fff);border:1px solid var(--border,#e6e6e6);
@@ -365,7 +412,6 @@ tr.deck:hover td.count{opacity:.85;}
 .dt-card:hover{transform:translateY(-3px);
   border-color:color-mix(in srgb,var(--meercat-gold,#c99a1f) 50%,transparent);
   box-shadow:0 14px 30px rgba(0,0,0,.10);}
-.dt-card.ready{border-left:4px solid var(--meercat-gold,#c99a1f);}
 .dt-top{display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .dt-name{font-weight:700;font-size:1.08em;line-height:1.2;}
 .dt-gear{opacity:.35;cursor:pointer;font-size:1em;line-height:1;padding:3px 6px;
@@ -401,25 +447,96 @@ tr.deck:hover td.count{opacity:.85;}
 """
 
     def _render_topic_grid(self, top: DeckTreeNode) -> str:
-        # Single-deck mode: the one top-level deck is the master; its children
-        # are the study topics. Render them as an intuitive card grid rather
-        # than a New/Learn/Due spreadsheet.
-        master = top.children[0] if top.children else None
+        # Single-deck mode: the one (non-filtered) top-level deck is the master;
+        # its children are the study topics. Render them as an intuitive card grid
+        # rather than a New/Learn/Due spreadsheet.
+        #
+        # Filtered decks (e.g. the transient "MeerCAT Today" focus session, or a
+        # subtopic practice session) are study sessions, not topics. They live at
+        # the top level too, so they must be skipped here — otherwise an active
+        # session displaces the real master deck and every topic vanishes.
+        real = [c for c in top.children if not c.filtered]
+        master = real[0] if real else None
         if master is None:
             return f"{self._GRID_CSS}<div class='dt-empty'>No topics yet.</div>"
 
-        topics = list(master.children) if master.children else [master]
+        topics = (
+            [c for c in master.children if not c.filtered]
+            if master.children
+            else [master]
+        )
         prof = self._subject_prof_map()
         cards = "".join(self._topic_card(node, prof) for node in topics)
-        label = "topic" if len(topics) == 1 else "topics"
+        # CARS is a deck-less virtual topic (no flashcards); always offered.
+        cards += self._cars_topic_card(prof)
+        n_topics = len(topics) + 1
+        label = "topic" if n_topics == 1 else "topics"
         return (
             f"{self._GRID_CSS}"
             "<div class='dt-page'>"
             "<div class='dt-head'>"
             f"<span class='dt-title'>{html.escape(master.name)}</span>"
-            f"<span class='dt-sub'>{len(topics)} {label}</span>"
+            f"<span class='dt-sub'>{n_topics} {label}</span>"
             "</div>"
             f"<div class='dt-grid'>{cards}</div>"
+            "</div>"
+        )
+
+    def _cars_topic_card(self, prof: dict[str, tuple[float | None, str]]) -> str:
+        """Virtual topic card for CARS — no deck/flashcards; its Elo comes only
+        from CARS practice questions."""
+        elo, level = prof.get("cars", (None, ""))
+        return (
+            "<button class='dt-card' "
+            f"style='{self._prof_bg(elo)}' "
+            "onclick=\"return pycmd('hub:cars')\">"
+            "<div class='dt-top'>"
+            "<span class='dt-name'>CARS</span>"
+            "</div>"
+            f"{self._prof_bar_html(elo, level, show_cap=False)}"
+            "<div class='dt-cta'>View topic &rarr;</div>"
+            "</button>"
+        )
+
+    def _render_cars_hub(self) -> str:
+        """CARS topic hub: the three CARS skills as subtopics, each with its own
+        Elo (from CARS questions), plus a Practice action. No flashcards."""
+        cars = None
+        try:
+            data = self.mw.dashboard._collect()
+            cars = next(
+                (c for c in data.concepts if c.subject.strip().lower() == "cars"), None
+            )
+        except Exception:
+            cars = None
+        subs = list(cars.subconcepts) if cars else []
+        overall = cars.elo if (cars and cars.elo is not None) else None
+        rows = "".join(
+            "<div class='hub-row' style='display:flex;align-items:center;gap:14px;"
+            "padding:13px 16px;border:1px solid var(--border,#e6e6e6);border-radius:12px;"
+            f"margin-bottom:9px;{self._prof_bg(getattr(s, 'elo', None))}'>"
+            f"<div style='flex:1;font-weight:700;'>{html.escape(s.name)}</div>"
+            f"{self._prof_bar_html(getattr(s, 'elo', None), getattr(s, 'level', ''))}"
+            "</div>"
+            for s in subs
+        )
+        if not rows:
+            rows = "<div class='hub-empty'>Practice CARS to start building your Reasoning Elo.</div>"
+        return (
+            f"{self._HUB_CSS}"
+            "<div class='hub-page'>"
+            "<button class='hub-back' onclick=\"return pycmd('hubback')\">"
+            "&larr; My Topics</button>"
+            f"<div class='hub-hero' style='{self._prof_bg(overall)}'>"
+            "<div class='hub-hero-main'>"
+            "<div class='hub-title'>CARS</div>"
+            "<div class='hub-sub'>Critical Analysis &amp; Reasoning &middot; "
+            "skill flashcards + practice questions</div>"
+            f"{self._prof_bar_html(overall, '', big=True)}</div>"
+            "<button class='hub-study' onclick=\"return pycmd('practice')\">"
+            "Practice</button></div>"
+            "<div class='hub-sec'>Skills</div>"
+            f"{rows}"
             "</div>"
         )
 
@@ -461,7 +578,7 @@ tr.deck:hover td.count{opacity:.85;}
 
     _HUB_CSS = """
 <style>
-.hub-page{max-width:940px;margin:0 auto;padding:2px 18px 40px;
+.hub-page{max-width:1600px;margin:0 auto;padding:2px 28px 40px;
   font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
   color:var(--fg);}
 .hub-back{background:transparent;color:inherit;cursor:pointer;font-weight:600;
@@ -573,6 +690,12 @@ details[open]>summary .hub-caret{transform:rotate(90deg);opacity:.65;}
 
     def _open_hub(self, deck_id: DeckId) -> None:
         self._hub_deck_id = deck_id
+        self._hub_cars = False
+        self.refresh()
+
+    def _open_cars_hub(self) -> None:
+        self._hub_deck_id = None
+        self._hub_cars = True
         self.refresh()
 
     def _deck_subject(self, did: DeckId) -> str | None:
@@ -845,6 +968,139 @@ details[open]>summary .hub-caret{transform:rotate(90deg);opacity:.65;}
                 search=f'"tag:{tag}" OR "tag:{tag}::*"',
                 limit=9999,
                 order=FilteredDeckConfig.SearchTerm.Order.OLDEST_REVIEWED_FIRST,
+            )
+        )
+
+        def on_success(out: Any) -> None:
+            set_current_deck(parent=self.mw, deck_id=DeckId(out.id)).success(
+                lambda _: self.mw.onOverview()
+            ).run_in_background(initiator=self)
+
+        add_or_update_filtered_deck(parent=self.mw, deck=deck).success(
+            on_success
+        ).run_in_background()
+
+    def _today_deck_has_cards(self, deck_id: DeckId) -> bool:
+        """Whether the (filtered) 'MeerCAT Today' deck still holds cards, i.e. a
+        run is in progress and can be resumed rather than rebuilt."""
+        db = self.mw.col.db
+        if db is None:
+            return False
+        try:
+            return (
+                db.scalar("SELECT count() FROM cards WHERE did = ?", deck_id) or 0
+            ) > 0
+        except Exception:
+            return False
+
+    def start_flashcards(self) -> None:
+        """Build today's focus filtered deck (weakest subtopics of the focus
+        subject + a spaced review term) with FSRS rescheduling on, and drop the
+        student into study. Sets the plan stage to 'test' so the dashboard flips
+        to the mini-test when they return. CARS is a focus subject like any
+        other (its skill flashcards are tagged MileDown::CARS::*)."""
+        from aqt import study_plan
+
+        col = self.mw.col
+        plan = study_plan.ensure_today_plan(col)
+        if plan is None:
+            showInfo("Finish onboarding first.")
+            return
+        # This day's CURRENT focus cycle (a near-exam day has several).
+        focus = plan.current_focus or (plan.focus_subjects[0] if plan.focus_subjects else None)
+
+        name = "MeerCAT Today"
+        existing = col.decks.id_for_name(name)
+        # Resume an in-progress run instead of rebuilding it. Rebuilding a
+        # filtered deck restarts the session from the top and re-gathers cards
+        # already studied today (which then get re-counted). If today's deck for
+        # this focus is already built and still has cards, just drop back into it.
+        # (Once flashcards are finished the plan advances to the mini-test, so we
+        # only reach here mid-run or when a fresh focus/day needs a new deck.)
+        if (
+            existing
+            and study_plan.flashcards_in_progress(col, focus)
+            and self._today_deck_has_cards(existing)
+        ):
+            set_current_deck(parent=self.mw, deck_id=existing).success(
+                lambda _: self.mw.onOverview()
+            ).run_in_background(initiator=self)
+            return
+
+        weak = plan.weak_subtopics.get(focus, []) if focus else []
+        try:
+            deck = col.sched.get_or_create_filtered_deck(deck_id=existing or DeckId(0))
+        except Exception as exc:
+            showInfo(f"Couldn't start today's session: {exc}")
+            return
+        deck.name = name
+        deck.allow_empty = True
+        cfg = deck.config
+        cfg.reschedule = True
+        del cfg.search_terms[:]
+        # Term 1: the focus subject, skewed to its weakest subtopics (falls back
+        # to the whole subject before there is per-subtopic Elo data).
+        if weak:
+            focus_search = " OR ".join(f'"tag:{t}" OR "tag:{t}::*"' for t in weak)
+        elif focus:
+            focus_search = f'"tag:MileDown::{focus}" OR "tag:MileDown::{focus}::*"'
+        else:
+            focus_search = "deck:*"
+        cfg.search_terms.append(
+            FilteredDeckConfig.SearchTerm(
+                search=focus_search,
+                limit=max(1, plan.tier.flashcards),
+                order=FilteredDeckConfig.SearchTerm.Order.OLDEST_REVIEWED_FIRST,
+            )
+        )
+        # Term 2: spaced review from OTHER subjects (due only), day 2 onward.
+        if plan.day_index > 1 and focus:
+            cfg.search_terms.append(
+                FilteredDeckConfig.SearchTerm(
+                    search=f'is:due -("tag:MileDown::{focus}" OR "tag:MileDown::{focus}::*")',
+                    limit=max(1, plan.tier.review_cards),
+                    order=FilteredDeckConfig.SearchTerm.Order.OLDEST_REVIEWED_FIRST,
+                )
+            )
+
+        def on_success(out: Any) -> None:
+            # Remember this focus/day so re-entering the plan resumes this deck
+            # instead of rebuilding it. Stay on the flashcards stage: we only
+            # advance to the mini-test once the "MeerCAT Today" deck is actually
+            # finished (see _on_meercat_review_ended), so exiting early resumes
+            # the flashcards.
+            study_plan.mark_flashcards_started(col, focus)
+            set_current_deck(parent=self.mw, deck_id=DeckId(out.id)).success(
+                lambda _: self.mw.onOverview()
+            ).run_in_background(initiator=self)
+
+        add_or_update_filtered_deck(parent=self.mw, deck=deck).success(
+            on_success
+        ).run_in_background()
+
+    def start_random_practice(self) -> None:
+        """Ad-hoc extra study: a filtered deck of cards drawn from across every
+        subject in random order. Independent of the daily plan (never touches its
+        stage or focus), but reviews still feed FSRS + memory Elo like any study,
+        which is expected — extra practice affects your schedule."""
+        col = self.mw.col
+        name = "Extra Practice"
+        existing = col.decks.id_for_name(name)
+        try:
+            deck = col.sched.get_or_create_filtered_deck(deck_id=existing or DeckId(0))
+        except Exception as exc:
+            showInfo(f"Couldn't start extra practice: {exc}")
+            return
+        deck.name = name
+        deck.allow_empty = True
+        cfg = deck.config
+        cfg.reschedule = True
+        del cfg.search_terms[:]
+        cfg.search_terms.append(
+            FilteredDeckConfig.SearchTerm(
+                search="-is:suspended",
+                limit=60,
+                order=FilteredDeckConfig.SearchTerm.Order.RANDOM,
             )
         )
 

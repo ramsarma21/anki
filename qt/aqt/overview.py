@@ -342,7 +342,9 @@ class Overview:
         )
 
     def _open_practice_test(self) -> None:
-        self.mw.moveToState("practiceTest")
+        # No ad-hoc proficiency tests: the only test is the daily mini-test.
+        # Extra study is random flashcards instead.
+        self.mw.deckBrowser.start_random_practice()
 
     def _finished_buckets(self) -> list[dict[str, Any]]:
         """Per-concept stats for buckets the student has actually touched.

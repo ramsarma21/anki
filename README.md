@@ -33,8 +33,45 @@ devices via AnkiWeb like the rest of your data.
 
 ## Getting Started
 
-For building and developing, see [Development](./docs/development.md) and the
-project `justfile` (`just run` to build and launch).
+Two apps, one engine (Anki's Rust core): a desktop app and an iOS companion that
+share the same cards, scores, and sync. See the
+[architecture overview](./docs/meercat/architecture.md) for the full picture.
+
+**Desktop:**
+
+```bash
+just run       # build pylib + qt and launch
+just build     # build only
+just wheels    # build installable wheels
+```
+
+**iOS companion:**
+
+```bash
+swift build --package-path mobile/MeerCAT --disable-sandbox   # UI kit (macOS preview)
+cd mobile/MeerCATApp && ./make_xcframework.sh && xcodegen     # on-device app
+```
+
+For general Anki development see [Development](./docs/development.md).
+
+## How MeerCAT works (and how it's proven)
+
+- **The engine change** (a new Rust `ConfidenceService` + scoring): see the
+  [one-page Rust-change note](./docs/meercat/rust-change.md).
+- **The three scores** (memory · performance · readiness, each with a range and
+  a give-up rule): see [model descriptions](./docs/meercat/models.md).
+- **Proof it works** — a re-runnable, deterministic eval suite (leakage,
+  paraphrase, calibration, AI card check, AI-vs-baseline, crash, offline sync,
+  ablation) and a speed benchmark:
+
+```bash
+just evals     # runs every proof and prints a pass/fail table (see evals/README.md)
+just bench     # p50/p95/worst on a 50,000-card deck
+```
+
+- **AI off:** both apps run with AI switched off and still give a score — set the
+  synced config `meercatAiEnabled = false`; scores come from the engine, never
+  from AI. All AI content is authored and vetted offline in [`itemgen/`](./itemgen).
 
 MeerCAT is built on Anki. Upstream Anki source, contribution guidelines, and
 betas live at the [Anki repository](https://github.com/ankitects/anki) and

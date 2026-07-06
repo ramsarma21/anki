@@ -162,6 +162,9 @@ class Dashboard:
         # Launch animation: meerkat digs up out of the ground once per app start.
         self._intro_pending = True
         self._refresh_needed = False
+        # Last HTML pushed to the webview; used to skip redundant re-renders from
+        # the 3s background-sync poll (avoids constant flicker).
+        self._last_html: str | None = None
 
     # Lifecycle
     ##########################################################################
@@ -169,6 +172,8 @@ class Dashboard:
     def show(self) -> None:
         av_player.stop_and_clear_queue()
         self.web.set_bridge_command(self._linkHandler, self)
+        # The webview was showing another screen; force a fresh push on return.
+        self._last_html = None
         if self._intro_pending:
             self._render_intro()
         else:
@@ -185,6 +190,23 @@ class Dashboard:
     def refresh_if_needed(self) -> None:
         if self._refresh_needed:
             self.refresh()
+
+    def live_refresh(self) -> None:
+        # Passive refresh from background live-sync. Only re-render the home view;
+        # never yank the user out of a concept/coverage detail they've opened
+        # (re-rendering a detail every few seconds caused the "keeps unshowing"
+        # flicker). Detail views pick up fresh numbers next time they're opened.
+        if self.view == "home" and not self._intro_pending:
+            self.refresh()
+
+    def _push_html(self, page: str) -> None:
+        # Skip re-pushing byte-identical content. The background live-sync polls
+        # every few seconds and bumps col.mod, so without this the webview would
+        # reload constantly and flicker even when nothing on screen changed.
+        if page == self._last_html:
+            return
+        self._last_html = page
+        self.web.stdHtml(page, context=self)
 
     def op_executed(self, changes: Any, handler: object | None, focused: bool) -> bool:
         # Only re-render for changes that can affect our numbers; a blanket
@@ -205,11 +227,13 @@ class Dashboard:
         # legacy local SQL only if the backend RPC is unavailable.
         try:
             return self._collect_from_backend()
-        except Exception:
+        except Exception as e:
+            print(f"[MeerCAT] concept_overview backend failed -> legacy fallback: {e!r}", flush=True)
             return self._collect_legacy()
 
     def _collect_from_backend(self) -> DashboardData:
         resp = self.mw.col._backend.concept_overview()
+        self._last_overview = resp  # reused by the Today's-plan card (avoids a 2nd call)
         data = DashboardData(
             reviews_today=resp.reviews_today,
             reviews_total=resp.reviews_total,
@@ -326,6 +350,18 @@ class Dashboard:
         data.concepts = sorted(
             concepts.values(), key=lambda c: (c.subject.lower(), c.topic.lower())
         )
+        # CARS is always available (no flashcards); mirror the backend overview
+        # so the hub still shows it on the legacy path.
+        cars = ConceptStat(
+            bucket="cars:topic", tag="cars:topic", subject="CARS",
+            topic="Critical Analysis & Reasoning",
+        )
+        cars.subconcepts = [
+            SubStat(bucket="cars:foundations", name="Foundations of Comprehension"),
+            SubStat(bucket="cars:within", name="Reasoning Within the Text"),
+            SubStat(bucket="cars:beyond", name="Reasoning Beyond the Text"),
+        ]
+        data.concepts.append(cars)
         return data
 
     # Rendering
@@ -340,6 +376,18 @@ class Dashboard:
         self.web.stdHtml(_INTRO_PAGE, context=self)
 
     def _render(self) -> None:
+        from aqt import study_plan
+
+        # First run (or explicit edit): render onboarding as a dashboard view so
+        # there's no fragile state transition to "come back" from.
+        if not study_plan.has_profile(self.mw.col) and self.view != "onboarding":
+            self.view = "onboarding"
+        if self.view == "onboarding":
+            self._push_html(
+                f"<style>{NAV_CSS}{_CSS}</style>"
+                f"<div class='cc-root'>{self._render_onboarding()}</div>"
+            )
+            return
         data = self._collect()
         if self.view.startswith("concept:"):
             body = self._render_concept_detail(data, self.view[len("concept:") :])
@@ -363,7 +411,7 @@ class Dashboard:
             f"{render_nav(active, show_study=False)}"
             f"<div class='cc-root'>{body}</div>"
         )
-        self.web.stdHtml(page, context=self)
+        self._push_html(page)
 
     # Home ----------------------------------------------------------------
 
@@ -389,11 +437,11 @@ class Dashboard:
             ]
         )
 
-        mission = self._mission_box(d)
+        today = self._today_plan_card(d)
         scores = self._score_strip(d)
 
         return (
-            f"{mission}"
+            f"{today}"
             f"{scores}"
             f"<div class='cc-tiles'>{tiles}</div>"
             f"{self._quick_actions()}"
@@ -408,6 +456,171 @@ class Dashboard:
             "<button class='cc-cta' onclick=\"return pycmd('study')\">Study now</button>"
             "</div>"
         )
+
+    def _today_plan_card(self, d: DashboardData) -> str:
+        from aqt import study_plan
+
+        plan = study_plan.ensure_today_plan(self.mw.col, getattr(self, "_last_overview", None))
+        if plan is None:
+            return self._mission_box(d)
+        # The CURRENT focus cycle (near-exam days split into several).
+        current = (plan.current_focus
+                   or (plan.focus_subjects[0] if plan.focus_subjects else "")).replace("_", " ") or "review"
+        left = "" if plan.days_left is None else f"{plan.days_left} days to exam \u00b7 "
+        cycle = (f" \u00b7 Subject {plan.focus_index + 1} of {plan.focus_total}"
+                 if plan.focus_total > 1 else "")
+        if plan.stage == "flashcards":
+            extra = f" + {plan.tier.review_cards} review" if plan.day_index > 1 else ""
+            sub = (f"Focus: <b>{html.escape(current)}</b> \u00b7 ~{plan.tier.flashcards} "
+                   f"flashcards on your weakest subtopics{extra}, then a mini-test.")
+            cta = ("<button class='cc-cta' onclick=\"return pycmd('plan:flashcards')\">"
+                   "Start flashcards</button>")
+        elif plan.stage == "test":
+            pt = getattr(self.mw, "practiceTest", None)
+            resume = pt.paused_progress() if pt is not None else None
+            if resume is not None:
+                done, total = resume
+                sub = (f"Mini-test in progress \u2014 {done}/{total} answered. "
+                       "Your progress is saved; pick up where you left off.")
+                cta = ("<button class='cc-cta' onclick=\"return pycmd('plan:test')\">"
+                       "Resume mini-test</button>")
+            else:
+                sub = (f"Flashcards done. Now a {plan.tier.test_len}-question mini-test "
+                       f"focused on <b>{html.escape(current)}</b>, matched to your level.")
+                cta = ("<button class='cc-cta' onclick=\"return pycmd('plan:test')\">"
+                       "Take mini-test</button>")
+        else:
+            sub = "Today complete \u2014 nice work. A fresh focus unlocks tomorrow."
+            cta = ("<button class='cc-cta' onclick=\"return pycmd('practice')\">"
+                   "Extra practice</button>")
+        return (
+            "<div class='cc-mission'>"
+            "<div class='cc-mission-main'>"
+            f"<span class='cc-roi-title'>Today's plan \u00b7 Day {plan.day_index}{cycle}</span>"
+            f"<div style='opacity:.72;font-size:.92em;margin-top:4px;'>{left}{sub}</div>"
+            "</div>"
+            f"{cta}"
+            "</div>"
+        )
+
+    def _readiness_block(self, d: DashboardData) -> str:
+        """Test-day readiness, rendered INSIDE the projected-score box (not a
+        standalone card). It comes straight from the backend (a blend of Memory
+        and Performance) and OBEYS the give-up rule: when the backend abstains we
+        show why, never a number. Otherwise: the point, likely range, coverage,
+        and a plain-language confidence."""
+        sv = d.readiness
+        divider = "<div class='cc-score-div'></div>"
+        label = (
+            "<div class='cc-score-head'><span class='cc-score-label'>"
+            "Test-day readiness</span></div>"
+        )
+        if sv is None or not sv.has_value:
+            reason = (
+                sv.reason
+                if sv and sv.reason
+                else "Study and take a mini-test to project readiness honestly."
+            ).strip()
+            return (
+                f"{divider}{label}"
+                f"<div class='cc-score-reason'>{html.escape(reason)}</div>"
+            )
+        pt = max(0, min(100, round(sv.point)))
+        lo = max(0, min(100, round(sv.low)))
+        hi = max(0, min(100, round(sv.high)))
+        cov = round(sv.coverage * 100)
+        sure = "low" if sv.sureness < 0.5 else ("medium" if sv.sureness < 0.8 else "high")
+        frac = pt / 100.0
+        hue = 12 + frac * (134 - 12)  # red -> gold -> green, matching the hub
+        return (
+            f"{divider}{label}"
+            f"<div class='cc-ready-row'><span class='cc-ready-v'>{pt}%</span>"
+            f"<span class='cc-ready-sub'>likely {lo}\u2013{hi}%</span></div>"
+            "<div style='height:9px;border-radius:999px;background:rgba(0,0,0,.09);overflow:hidden;margin:6px 0 5px;'>"
+            f"<span style='display:block;height:100%;width:{max(3, pt)}%;border-radius:999px;background:hsl({hue:.0f} 68% 45%);'></span>"
+            "</div>"
+            f"<div class='cc-score-hint'>{cov}% of exam covered \u00b7 confidence {sure}</div>"
+        )
+
+    def _render_onboarding(self) -> str:
+        prof = self.mw.col.get_config("meercatProfile", None) or {}
+        exam = html.escape(str(prof.get("exam_date", "")))
+        desired = html.escape(str(prof.get("desired_score", 515)))
+        current = html.escape(str(prof.get("current_score") or ""))
+        inp = ("width:100%;box-sizing:border-box;padding:11px 13px;margin:6px 0 16px;"
+               "border:1px solid var(--border,#dcdcdc);border-radius:10px;font-size:1em;"
+               "background:var(--canvas,#fff);color:inherit;")
+        lab = "font-weight:700;font-size:.92em;opacity:.8;"
+        return (
+            "<div style='max-width:460px;margin:6vh auto 0;text-align:left;'>"
+            "<div style='font-size:1.9em;font-weight:800;'>Welcome to MeerCAT</div>"
+            "<div style='opacity:.65;margin:6px 0 22px;'>Two quick things to build your "
+            "study plan. You can change these anytime on your progress page.</div>"
+            f"<div style='{lab}'>When is your MCAT?</div>"
+            f"<input id='ob_date' type='date' value='{exam}' style='{inp}'>"
+            f"<div style='{lab}'>Target score (472\u2013528)</div>"
+            f"<input id='ob_desired' type='number' min='472' max='528' value='{desired}' style='{inp}'>"
+            f"<div style='{lab}'>Current / most recent score (optional)</div>"
+            f"<input id='ob_current' type='number' min='472' max='528' value='{current}' style='{inp}'>"
+            "<button class='cc-cta' style='width:100%;' onclick=\""
+            "pycmd('onboard:save:'+document.getElementById('ob_date').value+'|'"
+            "+document.getElementById('ob_desired').value+'|'"
+            "+document.getElementById('ob_current').value)\">Start my plan</button>"
+            "</div>"
+        )
+
+    def _save_onboarding(self, payload: str) -> None:
+        from aqt import study_plan
+        from aqt.utils import tooltip
+
+        parts = payload.split("|")
+        exam = parts[0].strip() if parts else ""
+        try:
+            desired = int(parts[1]) if len(parts) > 1 and parts[1].strip() else 515
+        except ValueError:
+            desired = 515
+        try:
+            current = int(parts[2]) if len(parts) > 2 and parts[2].strip() else None
+        except ValueError:
+            current = None
+        if not exam:
+            tooltip("Please pick your exam date.", parent=self.mw)
+            return
+        # First-ever onboarding = a clean slate: zero any pre-existing Elos so the
+        # plan starts from scratch. Later profile edits do NOT reset progress.
+        if not study_plan.has_profile(self.mw.col):
+            try:
+                self.mw.col._backend.reset_meercat_state()
+            except Exception:
+                pass
+        study_plan.save_profile(self.mw.col, exam, desired, current)
+        self.view = "home"
+        self.refresh()
+
+    def _start_daily_test(self) -> None:
+        from aqt import study_plan
+
+        plan = study_plan.ensure_today_plan(self.mw.col)
+        # The mini-test targets the CURRENT cycle's focus subject.
+        focus = (plan.current_focus if plan else "") or (
+            plan.focus_subjects[0] if (plan and plan.focus_subjects) else ""
+        )
+        length = plan.tier.test_len if plan else 10
+        self.mw.practiceTest._daily_focus = {"subject": focus, "ratio": 0.7, "length": length}
+        self.mw.moveToState("practiceTest")
+
+    def _reset_meercat(self) -> None:
+        from aqt import study_plan
+        from aqt.utils import askUser
+
+        if not askUser(
+            "Reset all MeerCAT progress (Elos, test history) to a clean slate? "
+            "Your flashcards and their review history are kept."
+        ):
+            return
+        study_plan.reset_all(self.mw.col)
+        self.view = "onboarding"
+        self.refresh()
 
     def _struggle_list(self, d: DashboardData) -> str:
         studied = [c for c in d.concepts if c.studied]
@@ -443,9 +656,14 @@ class Dashboard:
     def _quick_actions(self) -> str:
         acts = [
             (
-                "practice",
-                "Take practice test",
-                "Prove you can apply it, not just recall it",
+                "editprofile",
+                "Exam settings",
+                "Change your target score or test date",
+            ),
+            (
+                "resetmeercat",
+                "Reset progress",
+                "Clear Elos & test history (keeps flashcards)",
             ),
         ]
         items = "".join(
@@ -481,7 +699,7 @@ class Dashboard:
                 f"<span class='cc-leg'><span class='cc-dot status-{s}'></span>{lbl}</span>"
                 for s, lbl in [
                     ("on-track", "on track"),
-                    ("gap", "confidence–performance gap"),
+                    ("gap", "not confident"),
                     ("unstudied", "not studied"),
                 ]
             )
@@ -583,18 +801,36 @@ class Dashboard:
         if not by_subject:
             return "<div class='cc-empty'>No concepts to map.</div>"
 
+        from aqt import study_plan
+
+        prof = self.mw.col.get_config("meercatProfile", None) or {}
+        target = study_plan.recommended_elo(prof.get("desired_score")) or 2450
+        target_score = int(prof.get("desired_score") or 515)
+
         subjects = sorted(by_subject)
         data: dict[str, dict[str, Any]] = {}
         for s in subjects:
             cs = by_subject[s]
             done = sum(1 for c in cs if c.studied)
             total = len(cs)
+            # Subject proficiency = mean of its measured concept Elos, shown as a
+            # projected score. The spoke is scaled to the target (Elo under the
+            # hood), so it only reaches the ring once that subject hits target.
+            elos = [c.elo for c in cs if c.elo is not None]
+            selo = (sum(elos) / len(elos)) if elos else None
+            frac = (
+                max(0.0, min(1.0, selo / target))
+                if (selo is not None and target)
+                else 0.0
+            )
             data[s] = {
                 "name": s.replace("_", " "),
                 "done": done,
                 "total": total,
                 "blind": total - done,
-                "frac": (done / total) if total else 0.0,
+                "score": study_plan.projected_score(selo),
+                "target_score": target_score,
+                "frac": frac,
             }
 
         svg = self._radar_svg(subjects, data)
@@ -602,10 +838,11 @@ class Dashboard:
         scores = self._score_strip(d)
 
         head = (
-            "<div class='cc-panel-h'>Coverage map</div>"
-            "<div class='cc-empty' style='margin-bottom:8px'>Coverage = concepts "
-            "you've actually studied. Click a topic on the web to see its blind "
-            "spots and what to do next.</div>"
+            "<div class='cc-panel-h'>Proficiency map</div>"
+            "<div class='cc-empty' style='margin-bottom:8px'>Each spoke is your "
+            "projected score in a subject, scaled so the outer ring is your target "
+            f"score ({target_score}). A spoke reaches the edge only once that subject "
+            "hits your target. Click a subject to see details.</div>"
         )
         detail = (
             "<div id='cc-cov-detail' class='cc-cov-detail'>"
@@ -616,15 +853,15 @@ class Dashboard:
             "function ccCov(k,i){var d=CCCOV[k];if(!d)return;"
             "var w=document.querySelector('.cc-cov-wrap');"
             "if(w)w.classList.add('split');"
-            "var pct=d.total?Math.round(d.done/d.total*100):0;"
+            "var pct=Math.round((d.frac||0)*100);"
+            "var elo=(d.score==null)?'Not enough data yet':('Projected '+d.score+' / '+d.target_score+' target');"
             "document.querySelectorAll('.cc-vtx').forEach(function(e)"
             "{e.classList.remove('sel');});"
             "var v=document.getElementById('ccv'+i);if(v)v.classList.add('sel');"
             "var el=document.getElementById('cc-cov-detail');"
             'el.innerHTML="<div class=\'cc-cov-d-title\'>"+d.name+"</div>"+'
-            '"<div class=\'cc-cov-d-stat\'>"+d.done+" / "+d.total+'
-            '" concepts studied \\u00b7 "+pct+"% \\u00b7 "+d.blind+'
-            '" blind spots</div>"+'
+            '"<div class=\'cc-cov-d-stat\'>"+elo+" \\u00b7 "+d.done+"/"+d.total+'
+            '" concepts studied</div>"+'
             "\"<div class='cc-cov-d-bar'><span style='width:\"+pct+\"%'></span></div>\"+"
             '"<button class=\'cc-cta\' onclick=\\"pycmd(\'covconcepts:"+k+"\')\\">"+'
             '"See "+d.name+" concepts</button>";}'
@@ -637,32 +874,79 @@ class Dashboard:
         )
 
     def _score_strip(self, d: DashboardData) -> str:
-        """The user-facing scores. Proficiency Elo is the headline objective
-        read; Readiness abstains honestly until its inputs exist. Memory/FSRS is
-        used internally to drive scheduling but deliberately not surfaced here."""
-        cards = "".join(
-            [
-                self._score_card(
-                    "Proficiency Elo",
-                    d.performance,
-                    "",
-                    "Reasoning on application questions",
-                    provisional_note=(
-                        "Provisional \u2014 answer more questions "
-                        "to find your true Elo."
-                    ),
-                    show_hint=False,
-                    info_html=self._elo_info_html(d),
-                ),
-                self._score_card(
-                    "Readiness",
-                    d.readiness,
-                    "",
-                    "Projected MCAT band (472\u2013528)",
-                ),
-            ]
+        """One headline box: the projected MCAT score band plus the test-day
+        readiness it implies, in a single card. (Memory recall is a per-topic
+        detail, shown on the hub, not a front-page score.)"""
+        return f"<div class='cc-scores cc-scores-one'>{self._projected_score_card(d)}</div>"
+
+    def _memory_card(self, d: DashboardData) -> str:
+        """Memory = FSRS recall of studied cards (self-report channel). Abstains
+        until enough cards have memory state, and shows a likely range."""
+        return self._score_card(
+            "Memory",
+            d.memory,
+            "%",
+            "Recall of studied cards",
+            provisional_note="Provisional \u2014 study a little more",
+            info_html=(
+                "<h4>Memory</h4><p>The chance you recall a fact you have studied, "
+                "from Anki's FSRS scheduler averaged across your reviewed cards. "
+                "This is recall only \u2014 not whether you can apply it on a new "
+                "exam question. That gap is what Performance measures.</p>"
+            ),
         )
-        return f"<div class='cc-scores'>{cards}</div>"
+
+    def _projected_score_card(self, d: DashboardData) -> str:
+        """Headline: a projected MCAT score (472-528) instead of a raw Elo. The
+        Elo engine still drives everything under the hood (and is viewable via the
+        info hover); we just translate it to the number the student cares about.
+        Shown as a range that's wide while uncertain and tightens with data — we
+        never quote a false-precise single number early on."""
+        from aqt import study_plan
+
+        sv = d.performance
+        icon = (
+            "<span class='cc-info-wrap'><span class='cc-info'>i</span>"
+            f"<div class='cc-info-pop'>{self._elo_info_html(d)}</div></span>"
+        )
+        head = (
+            "<div class='cc-score-head'>"
+            f"<span class='cc-score-label'>Projected MCAT</span>{icon}</div>"
+        )
+        if sv is None or not sv.has_value:
+            reason = (
+                sv.reason if sv and sv.reason else "Answer practice questions to project your score."
+            ).strip()
+            return (
+                "<div class='cc-score cc-score-locked'>"
+                f"{head}"
+                "<div class='cc-score-locked-v'>Needs data</div>"
+                f"<div class='cc-score-reason'>{html.escape(reason)}</div>"
+                f"{self._readiness_block(d)}"
+                "</div>"
+            )
+        mid = study_plan.projected_score(sv.point)
+        lo = study_plan.projected_score(sv.low)
+        hi = study_plan.projected_score(sv.high)
+        provisional = sv.sureness < 0.8
+        if lo is not None and hi is not None and lo != hi:
+            big = f"{lo}\u2013{hi}"
+        else:
+            big = f"{mid}"
+        note = (
+            "Provisional \u2014 answer more to sharpen it"
+            if provisional
+            else "Likely score range"
+        )
+        return (
+            "<div class='cc-score'>"
+            f"{head}"
+            f"<div class='cc-score-v'>{big}</div>"
+            f"<div class='cc-score-range'>{note}</div>"
+            "<div class='cc-score-hint'>Out of 472\u2013528</div>"
+            f"{self._readiness_block(d)}"
+            "</div>"
+        )
 
     def _score_card(
         self,
@@ -748,6 +1032,25 @@ class Dashboard:
             "you ahead.</p>"
             "<p>If a topic goes unpracticed for a while its rating eases off a "
             "little, then recovers as you come back.</p>"
+            "<h4>How Elo maps to your MCAT score</h4>"
+            "<p>Your projected score is that overall Elo placed on the MCAT "
+            "472\u2013528 scale (interpolated between these anchors):</p>"
+            "<div class='cc-info-elo-list'>"
+            "<div class='cc-info-elo-row'><span class='cc-info-elo-name'>MCAT 500"
+            "</span><span class='cc-info-elo-v'>~2000</span></div>"
+            "<div class='cc-info-elo-row'><span class='cc-info-elo-name'>MCAT 505"
+            "</span><span class='cc-info-elo-v'>~2150</span></div>"
+            "<div class='cc-info-elo-row'><span class='cc-info-elo-name'>MCAT 510"
+            "</span><span class='cc-info-elo-v'>~2300</span></div>"
+            "<div class='cc-info-elo-row'><span class='cc-info-elo-name'>MCAT 515"
+            "</span><span class='cc-info-elo-v'>~2450</span></div>"
+            "<div class='cc-info-elo-row'><span class='cc-info-elo-name'>MCAT 520"
+            "</span><span class='cc-info-elo-v'>~2650</span></div>"
+            "<div class='cc-info-elo-row'><span class='cc-info-elo-name'>MCAT 528"
+            "</span><span class='cc-info-elo-v'>~2900</span></div>"
+            "</div>"
+            "<p>So roughly every ~30 Elo is one scaled point; the exam-ready "
+            "~2400 mark lands near a 513\u2013514.</p>"
         )
         if not scored:
             return (
@@ -839,33 +1142,6 @@ class Dashboard:
             return "<div class='cc-empty'>Concept not found.</div>"
         c = match
 
-        # Remediation ladder: current stage from available data (honest/simple).
-        stages = [
-            ("Establish", "confirm baseline confidence + proficiency"),
-            ("Escalate", "harder, misconception-seeded questions"),
-            ("Locate break", "find the exact point it fails"),
-            ("Fix", "targeted cards for that misconception"),
-            ("Re-verify", "confirm the fix held"),
-        ]
-        if not c.studied:
-            current = -1
-        elif c.objective is None:
-            current = 0
-        elif c.mastered:
-            current = 4
-        elif c.has_gap:
-            current = 2
-        else:
-            current = 1
-        ladder = "".join(
-            f"<div class='cc-step {'done' if i < current else ''} "
-            f"{'active' if i == current else ''}'>"
-            f"<span class='cc-step-n'>{i + 1}</span>"
-            f"<span class='cc-step-t'>{t}</span>"
-            f"<span class='cc-step-s'>{s}</span></div>"
-            for i, (t, s) in enumerate(stages)
-        )
-
         if c.objective is not None:
             perf_txt = f"{c.objective:.0f}%"
             if c.mastered:
@@ -889,7 +1165,7 @@ class Dashboard:
 
         note = (
             "<div class='cc-empty'>Not studied yet \u2014 review this concept to "
-            "start the cycle.</div>"
+            "start building data.</div>"
             if not c.studied
             else ""
         )
@@ -907,8 +1183,6 @@ class Dashboard:
             f"<div class='cc-stats'>{statcells}</div>"
             f"{note}"
             f"{breakdown}"
-            f"<div class='cc-panel-h'>Remediation cycle</div>"
-            f"<div class='cc-ladder'>{ladder}</div>"
         )
 
     def _subconcept_breakdown_html(self, c: ConceptStat) -> str:
@@ -961,7 +1235,20 @@ class Dashboard:
         elif url == "study":
             self.mw.onOverview()
         elif url == "practice":
-            self.mw.moveToState("practiceTest")
+            # Extra practice is just random flashcards (all subjects, random
+            # order) — not a test. The proficiency test is the daily mini-test.
+            self.mw.deckBrowser.start_random_practice()
+        elif url.startswith("onboard:save:"):
+            self._save_onboarding(url[len("onboard:save:") :])
+        elif url == "plan:flashcards":
+            self.mw.deckBrowser.start_flashcards()
+        elif url == "plan:test":
+            self._start_daily_test()
+        elif url == "editprofile":
+            self.view = "onboarding"
+            self.refresh()
+        elif url == "resetmeercat":
+            self._reset_meercat()
         elif url == "addcard":
             self.mw.onAddCard()
         elif url == "theme":
@@ -1119,8 +1406,8 @@ def toggle_theme(mw: Any) -> None:
 
 NAV_CSS = """
 .cc-nav{border-bottom:1px solid var(--border,#e0e0e0);text-align:left;}
-.cc-nav-inner{display:flex;align-items:center;gap:18px;max-width:1080px;margin:0 auto;
-  padding:10px 20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
+.cc-nav-inner{display:flex;align-items:center;gap:18px;max-width:1600px;margin:0 auto;
+  padding:10px 28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
 .cc-brand{display:flex;align-items:center;gap:8px;}
 .cc-brand-logo{height:32px;width:auto;display:block;}
 .cc-brand-name{font-family:ui-rounded,'Arial Rounded MT Bold','Nunito',
@@ -1243,7 +1530,7 @@ html,body{margin:0;padding:0;background:#fffdf8 !important;overflow:hidden;}
 _CSS = """
 .cc-root{--cc-accent:var(--meercat-gold,#c99a1f);
   --cc-track:color-mix(in srgb, currentColor 14%, transparent);
-  max-width:1080px;margin:0 auto;padding:8px 20px 40px;
+  max-width:1600px;margin:0 auto;padding:8px 28px 44px;
   font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
   text-align:left;color:var(--fg,#1a1a1a);}
 .cc-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px;}
@@ -1263,6 +1550,13 @@ _CSS = """
 .cc-readiness-locked{font-size:1.5em;font-weight:800;margin:2px 0;}
 .cc-readiness-sub{opacity:.6;font-size:.85em;max-width:640px;}
 .cc-scores{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px;}
+/* Single combined headline box (projected MCAT + readiness). */
+.cc-scores-one{grid-template-columns:1fr;max-width:520px;}
+.cc-score-div{border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);
+  margin:16px 0 12px;}
+.cc-ready-row{display:flex;align-items:baseline;gap:9px;}
+.cc-ready-v{font-size:1.5em;font-weight:800;line-height:1;}
+.cc-ready-sub{opacity:.6;font-weight:600;font-size:.85em;}
 .cc-score{background:var(--canvas-elevated,#f6f7f9);border:1px solid var(--border,#e6e6e6);
   border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:3px;}
 .cc-score-locked{border-style:dashed;}

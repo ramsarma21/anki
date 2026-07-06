@@ -11,6 +11,26 @@ public enum Theme {
         max(0.0, min(1.0, (elo - 1000.0) / 2000.0))
     }
 
+    /// Piecewise-linear map from an aggregate Elo back onto the 472–528 MCAT
+    /// scale (mirrors `study_plan.projected_score` on desktop). Elo stays the
+    /// engine under the hood; this is only for display.
+    public static func projectedScore(_ elo: Double) -> Int {
+        let anchors: [(Double, Double)] = [
+            (472, 1500), (500, 2000), (510, 2300), (515, 2450), (520, 2650), (528, 2900),
+        ]
+        if elo <= anchors[0].1 { return Int(anchors[0].0) }
+        if elo >= anchors[anchors.count - 1].1 { return Int(anchors[anchors.count - 1].0) }
+        for i in 0 ..< (anchors.count - 1) {
+            let (s0, e0) = anchors[i]
+            let (s1, e1) = anchors[i + 1]
+            if elo <= e1 {
+                let t = e1 != e0 ? (elo - e0) / (e1 - e0) : 0
+                return Int((s0 + t * (s1 - s0)).rounded())
+            }
+        }
+        return Int(anchors[anchors.count - 1].0)
+    }
+
     /// Muted red→green by fraction (0=red-ish, 1=green-ish); neutral when no data.
     public static func scaleColor(fraction: Double, hasData: Bool) -> Color {
         guard hasData else { return Color.gray.opacity(0.10) }

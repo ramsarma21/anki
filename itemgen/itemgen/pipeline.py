@@ -29,6 +29,29 @@ _SCENARIOS = [
     ("hydrofluoric acid / fluoride", 0.10, 0.10), ("dihydrogen phosphate / hydrogen phosphate", 0.10, 0.20),
 ]
 
+# Concentration grid swept across every buffer in the solver's PKA table to
+# scale the computable track beyond the original 12 hand-picked scenarios.
+_CONC_GRID = [
+    (0.10, 0.10), (0.20, 0.10), (0.10, 0.20), (0.05, 0.20),
+    (0.20, 0.05), (0.30, 0.10), (0.10, 0.30), (0.15, 0.05),
+]
+
+
+def _grid_scenarios() -> list[tuple[str, float, float]]:
+    """Every (buffer, [acid], [base]) combo that the solver accepts (in the H-H
+    buffer region) AND that yields >=3 distinct coded distractors."""
+    out: list[tuple[str, float, float]] = []
+    for name, pKa in acidbase.PKA.items():
+        for ca, cb in _CONC_GRID:
+            res = acidbase.solve_buffer(pKa, ca, cb)
+            if not res.ok:
+                continue
+            if len(acidbase.coded_distractors(pKa, ca, cb, res.value)) < 3:
+                continue
+            out.append((name, ca, cb))
+    return out
+
+
 GEN_SYS = (
     "You are an expert MCAT chemistry item writer. You are given a fully-solved buffer "
     "scenario (the answer is already computed by an authority solver). Write ONE realistic, "
@@ -103,9 +126,10 @@ def run(n: int = 12) -> dict:
     docs = index.retrieve(
         "buffer pH Henderson-Hasselbalch weak acid conjugate base ratio pKa", k=6)
     grounding = "\n".join(f"- {d['text'][:220]}" for d in docs[:4])
+    scenarios = _grid_scenarios()[:n]
     items, results = [], []
     passed = blind_agree = killed = 0
-    for name, ca, cb in _SCENARIOS[:n]:
+    for name, ca, cb in scenarios:
         it = generate_item(name, ca, cb, grounding)
         if it is None:
             killed += 1
@@ -125,7 +149,7 @@ def run(n: int = 12) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "phase1_acidbase_items.json").write_text(json.dumps(items, ensure_ascii=False, indent=2))
     gen = len(items)
-    rep = {"scenarios": min(n, len(_SCENARIOS)), "generated": gen, "gen_failed": killed,
+    rep = {"scenarios": len(scenarios), "generated": gen, "gen_failed": killed,
            "blind_solve_agreement": f"{blind_agree}/{gen}" if gen else "0/0",
            "passed_all_checks": f"{passed}/{gen}" if gen else "0/0",
            "accuracy_note": "blind-solve agreement = opus independently reaching the solver key from the LLM-written stem"}

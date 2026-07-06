@@ -45,11 +45,20 @@ public enum MockData {
                                    name: "Conditioning", memory: 7.2, hasMemory: true),
                 ]),
         ],
-        performance: ScoreEstimate(hasValue: true, point: 2065, coverage: 0.62,
+        memory: ScoreEstimate(hasValue: true, point: 82, low: 74, high: 90, coverage: 0.62,
+                              sureness: 0.62),
+        performance: ScoreEstimate(hasValue: true, point: 2065, low: 1890, high: 2240,
+                                   coverage: 0.62, sureness: 0.62,
                                    reason: "Proficiency Elo across rated topics"),
-        readiness: ScoreEstimate(hasValue: false, coverage: 0.62,
-                                  reason: "Reach exam-ready reasoning on more topics"),
-        totalCards: 2885, reviewsToday: 74, reviewsTotal: 4120, conceptsStudied: 96)
+        readiness: ScoreEstimate(hasValue: true, point: 63, low: 54, high: 72, coverage: 0.42,
+                                 sureness: 0.42,
+                                 reason: "Blend of memory and performance"),
+        totalCards: 2885, reviewsToday: 74, reviewsTotal: 4120, conceptsStudied: 96,
+        plan: StudyPlanState(hasProfile: true, examDate: "2026-09-12", desiredScore: 515,
+                             currentScore: 505, daysLeft: 69, recommendedElo: 2450,
+                             currentElo: 2065, projectedScore: 508, dayIndex: 4, stage: "test",
+                             focusSubjects: ["Biochemistry"], flashcards: 20, reviewCards: 8,
+                             testLen: 10, weakSubtopics: ["Enzymes", "Amino_Acids"]))
 
     public static let questions: [Question] = [
         Question(id: 1, bucket: "tag:MileDown::General_Chemistry::Acids_and_Bases::Buffers_and_Titrations",
@@ -67,5 +76,14 @@ public enum MockData {
                            Choice(text: "Km decreases, Vmax increases"),
                            Choice(text: "Both unchanged")],
                  correctIndex: 0, skill: "S2", targetElo: 1900),
+    ]
+
+    public static let flashcards: [Flashcard] = [
+        Flashcard(cardId: 1,
+                  question: "<b>Michaelis–Menten:</b> what does K<sub>m</sub> represent?",
+                  answer: "The substrate concentration at half V<sub>max</sub>.", css: ""),
+        Flashcard(cardId: 2, question: "Define <i>competitive inhibition</i>.",
+                  answer: "An inhibitor competes with substrate for the active site: apparent "
+                        + "K<sub>m</sub> rises, V<sub>max</sub> is unchanged.", css: ""),
     ]
 }

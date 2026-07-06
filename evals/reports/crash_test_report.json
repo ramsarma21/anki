@@ -1,0 +1,8 @@
+{
+  "iterations": 20,
+  "hard_kills": 20,
+  "corrupted_collections": 0,
+  "revlog_regressions": 0,
+  "final_revlog_rows": 60,
+  "clean": true
+}

@@ -1,0 +1,41 @@
+{
+  "hypothesis": "Interleaving makes a session span multiple subjects at equal study time.",
+  "session_size": 20,
+  "arms": {
+    "full_interleaving_on": {
+      "session_size": 20,
+      "distinct_subjects": 2,
+      "entropy_bits": 1.0,
+      "nonfocus_fraction": 0.5,
+      "by_subject": {
+        "Biochemistry": 10,
+        "Biology": 10
+      }
+    },
+    "ablated_interleaving_off": {
+      "session_size": 20,
+      "distinct_subjects": 1,
+      "entropy_bits": -0.0,
+      "nonfocus_fraction": 0.0,
+      "by_subject": {
+        "Biochemistry": 20
+      }
+    },
+    "plain_anki": {
+      "session_size": 20,
+      "distinct_subjects": 6,
+      "entropy_bits": 2.495,
+      "nonfocus_fraction": 0.85,
+      "by_subject": {
+        "General_Chemistry": 6,
+        "Organic_Chemistry": 3,
+        "Biochemistry": 3,
+        "Psychology": 3,
+        "Physics": 2,
+        "Biology": 3
+      }
+    }
+  },
+  "mechanism_confirmed": true,
+  "note": "Outcome (transfer accuracy) requires a real-learner study; not fabricated."
+}

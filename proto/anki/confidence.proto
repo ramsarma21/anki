@@ -40,6 +40,23 @@ service ConfidenceService {
   rpc RecordTestAttempt(TestAttempt) returns (generic.Empty);
   // List completed practice-test attempts, most recent first.
   rpc ListTestAttempts(generic.Empty) returns (TestAttemptList);
+  // Wipe all per-user MeerCAT progress (Elos, test history, seen-state) and set
+  // a memory fold epoch so Memory Elo reads 0 going forward. Keeps the question
+  // bank, flashcards, and FSRS scheduling intact.
+  rpc ResetMeercatState(generic.Empty) returns (generic.Empty);
+  // Save the student's study profile (exam date + target/current score). Stored
+  // in the synced `meercatProfile` config, shared with desktop. First-ever save
+  // clears any prior progress so onboarding starts from a clean slate.
+  rpc SaveStudyProfile(StudyProfile) returns (generic.Empty);
+  // Advance the daily plan stage ("flashcards" | "test" | "done").
+  rpc SetPlanStage(SetPlanStageRequest) returns (generic.Empty);
+  // Fetch today's flashcards for the focus subject (weakest subtopics first,
+  // due/new only), fully rendered (question/answer HTML + CSS) so a mobile
+  // reviewer can display them without re-implementing card rendering.
+  rpc GetFlashcards(GetFlashcardsRequest) returns (FlashcardBatch);
+  // Answer one flashcard (0=Again,1=Hard,2=Good,3=Easy), applying FSRS
+  // scheduling + writing the revlog exactly like the desktop reviewer.
+  rpc AnswerFlashcard(AnswerFlashcardRequest) returns (generic.Empty);
 }
 
 service BackendConfidenceService {}
@@ -129,6 +146,16 @@ message ScoreEstimate {
   string reason = 7;    // why it abstains (when !has_value) or a short note
 }
 
+// A main overarching topic for the "My Topics" hub: a study-deck topic (a child
+// of the master deck) or the virtual CARS topic. Derived from the deck tree so
+// every client shows the exact same set the desktop deck browser does, with the
+// Elo rolled up from the topic's rated Subject::Topic concepts.
+message TopicOverview {
+  string name = 1;  // display name (deck child name, or "CARS")
+  double elo = 2;   // mean of the topic's rated concept Elos (0 when no data)
+  bool has_proficiency = 3;  // false until >=1 of its concepts has been probed
+}
+
 message ConceptOverviewResponse {
   repeated ConceptStat concepts = 1;
   ScoreEstimate memory = 2;
@@ -138,6 +165,81 @@ message ConceptOverviewResponse {
   uint32 reviews_today = 6;
   uint32 reviews_total = 7;
   uint32 concepts_studied = 8;  // buckets with >=1 review
+  // The main overarching topics (deck children + CARS), in deck order.
+  repeated TopicOverview topics = 9;
+  // Adaptive study-plan state (onboarding + today's plan + readiness), so the
+  // dashboard has everything in one read. Absent/has_profile=false => show
+  // onboarding.
+  StudyPlanState plan = 10;
+}
+
+// The student's study profile, shared (synced) with desktop via the
+// `meercatProfile` config key. current_score 0 => not provided.
+message StudyProfile {
+  string exam_date = 1;  // ISO yyyy-mm-dd
+  uint32 desired_score = 2;
+  uint32 current_score = 3;
+}
+
+message SetPlanStageRequest {
+  string stage = 1;  // "flashcards" | "test" | "done"
+}
+
+message GetFlashcardsRequest {
+  string focus_subject = 1;  // empty/"CARS" => no flashcards
+  uint32 limit = 2;          // focus flashcard target (0 => a sensible default)
+  // The focus subject's weakest subtopic tags (from the shared plan). When
+  // present, cards are drawn from these first — exactly like the desktop's daily
+  // filtered deck — rather than the whole subject.
+  repeated string weak_subtopics = 3;
+  uint32 review_limit = 4;    // spaced-review cards from other subjects
+  bool include_review = 5;    // add the review term (day 2 onward)
+}
+
+// One fully-rendered flashcard for the mobile reviewer.
+message Flashcard {
+  int64 card_id = 1;
+  string question = 2;  // rendered question HTML
+  string answer = 3;    // rendered answer HTML
+  string css = 4;       // note type CSS
+}
+
+message FlashcardBatch {
+  repeated Flashcard cards = 1;
+}
+
+message AnswerFlashcardRequest {
+  int64 card_id = 1;
+  // 1-10 self-report confidence ("How sure were you of your recall?"), quantized
+  // to an FSRS grade by confidence_to_ease — identical to the desktop reviewer,
+  // so the same revlog ease is written and Memory Elo is fed the same way.
+  uint32 confidence = 2;
+}
+
+// Everything the dashboard needs for onboarding + today's plan + readiness,
+// computed from the profile, live proficiency, and exam urgency. Identical logic
+// to the desktop so both surfaces behave the same.
+message StudyPlanState {
+  bool has_profile = 1;
+  string exam_date = 2;
+  uint32 desired_score = 3;
+  uint32 current_score = 4;
+  int32 days_left = 5;         // -1 when unknown
+  int32 recommended_elo = 6;   // target Elo for the desired score
+  int32 current_elo = 7;       // 0 when no data
+  int32 projected_score = 8;   // 0 when no data
+  int32 day_index = 9;
+  string stage = 10;           // "flashcards" | "test" | "done"
+  repeated string focus_subjects = 11;
+  uint32 flashcards = 12;      // focus flashcard target (urgency tier)
+  uint32 review_cards = 13;
+  uint32 test_len = 14;        // mini-test length
+  repeated string weak_subtopics = 15;  // weakest tags for the CURRENT focus
+  // When the exam is near, a day has multiple focus subjects, each run as its own
+  // flashcards -> mini-test cycle. These describe the CURRENT cycle.
+  string current_focus = 16;   // the subject for this cycle's flashcards + test
+  int32 focus_index = 17;      // 0-based cycle within the day
+  int32 focus_total = 18;      // number of focus subjects today
 }
 
 // --- Proficiency: objective application questions (all MCAT items are MCQ) ---
@@ -196,10 +298,19 @@ message Question {
   // Number of answer options (for the guessing-aware expected score, floor
   // 1/k). 0 => derived from choices.len() (or 4 if unknown).
   uint32 k_options = 16;
+  // Provenance: "" / "curated" for human-authored bank items; "ai_solver" for
+  // solver-verified AI-generated items (shown with an "AI-generated" badge and
+  // provisional, still-calibrating difficulty).
+  string source = 17;
 }
 
 message GenerateTestRequest {
   uint32 max_questions = 1;  // 0 => a sensible default
+  // Optional daily-plan focus: bias ~focus_ratio of items to this subject's
+  // buckets (weakest subtopics first), the rest as review across other studied
+  // concepts. Empty subject / 0 ratio => normal weak-first test.
+  string focus_subject = 2;
+  double focus_ratio = 3;
 }
 
 message GeneratedTest {

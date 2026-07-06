@@ -179,13 +179,20 @@ impl SqliteStorage {
             .collect()
     }
 
-    pub(crate) fn studied_today(&self, day_cutoff: TimestampSecs) -> Result<StudiedToday> {
+    pub(crate) fn studied_today(
+        &self,
+        day_cutoff: TimestampSecs,
+        epoch: i64,
+    ) -> Result<StudiedToday> {
         let start = day_cutoff.adding_secs(-86_400).as_millis();
+        // The lower bound is today's start, or the reset epoch if that's later,
+        // so a MeerCAT reset excludes reviews done earlier the same day.
+        let lower = std::cmp::max(start.0, epoch);
         self.db
             .prepare_cached(include_str!("studied_today.sql"))?
             .query_map(
                 [
-                    start.0,
+                    lower,
                     RevlogReviewKind::Manual as i64,
                     RevlogReviewKind::Rescheduled as i64,
                 ],

@@ -1,0 +1,23 @@
+{
+  "threshold": 0.85,
+  "bank_size": 578,
+  "passage_groups": {
+    "total": 357,
+    "multi_question": 46,
+    "grouped_items": 267
+  },
+  "held_out_split": {
+    "probes": 146,
+    "pool": 432,
+    "worst": 0.4,
+    "leaks": []
+  },
+  "cross_source": {
+    "probes": 212,
+    "pool": 366,
+    "worst": 0.273,
+    "leaks": []
+  },
+  "total_leaks": 0,
+  "clean": true
+}

@@ -264,6 +264,29 @@ nonisolated struct Anki_Confidence_ScoreEstimate: Sendable {
   init() {}
 }
 
+/// A main overarching topic for the "My Topics" hub: a study-deck topic (a child
+/// of the master deck) or the virtual CARS topic. Derived from the deck tree so
+/// every client shows the exact same set the desktop deck browser does, with the
+/// Elo rolled up from the topic's rated Subject::Topic concepts.
+nonisolated struct Anki_Confidence_TopicOverview: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// display name (deck child name, or "CARS")
+  var name: String = String()
+
+  /// mean of the topic's rated concept Elos (0 when no data)
+  var elo: Double = 0
+
+  /// false until >=1 of its concepts has been probed
+  var hasProficiency_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 nonisolated struct Anki_Confidence_ConceptOverviewResponse: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -320,6 +343,251 @@ nonisolated struct Anki_Confidence_ConceptOverviewResponse: @unchecked Sendable 
   var conceptsStudied: UInt32 {
     get {_storage._conceptsStudied}
     set {_uniqueStorage()._conceptsStudied = newValue}
+  }
+
+  /// The main overarching topics (deck children + CARS), in deck order.
+  var topics: [Anki_Confidence_TopicOverview] {
+    get {_storage._topics}
+    set {_uniqueStorage()._topics = newValue}
+  }
+
+  /// Adaptive study-plan state (onboarding + today's plan + readiness), so the
+  /// dashboard has everything in one read. Absent/has_profile=false => show
+  /// onboarding.
+  var plan: Anki_Confidence_StudyPlanState {
+    get {_storage._plan ?? Anki_Confidence_StudyPlanState()}
+    set {_uniqueStorage()._plan = newValue}
+  }
+  /// Returns true if `plan` has been explicitly set.
+  var hasPlan: Bool {_storage._plan != nil}
+  /// Clears the value of `plan`. Subsequent reads from it will return its default value.
+  mutating func clearPlan() {_uniqueStorage()._plan = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// The student's study profile, shared (synced) with desktop via the
+/// `meercatProfile` config key. current_score 0 => not provided.
+nonisolated struct Anki_Confidence_StudyProfile: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// ISO yyyy-mm-dd
+  var examDate: String = String()
+
+  var desiredScore: UInt32 = 0
+
+  var currentScore: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Anki_Confidence_SetPlanStageRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "flashcards" | "test" | "done"
+  var stage: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Anki_Confidence_GetFlashcardsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// empty/"CARS" => no flashcards
+  var focusSubject: String = String()
+
+  /// focus flashcard target (0 => a sensible default)
+  var limit: UInt32 = 0
+
+  /// The focus subject's weakest subtopic tags (from the shared plan). When
+  /// present, cards are drawn from these first — exactly like the desktop's daily
+  /// filtered deck — rather than the whole subject.
+  var weakSubtopics: [String] = []
+
+  /// spaced-review cards from other subjects
+  var reviewLimit: UInt32 = 0
+
+  /// add the review term (day 2 onward)
+  var includeReview: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// One fully-rendered flashcard for the mobile reviewer.
+nonisolated struct Anki_Confidence_Flashcard: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var cardID: Int64 = 0
+
+  /// rendered question HTML
+  var question: String = String()
+
+  /// rendered answer HTML
+  var answer: String = String()
+
+  /// note type CSS
+  var css: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Anki_Confidence_FlashcardBatch: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var cards: [Anki_Confidence_Flashcard] = []
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Anki_Confidence_AnswerFlashcardRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var cardID: Int64 = 0
+
+  /// 1-10 self-report confidence ("How sure were you of your recall?"), quantized
+  /// to an FSRS grade by confidence_to_ease — identical to the desktop reviewer,
+  /// so the same revlog ease is written and Memory Elo is fed the same way.
+  var confidence: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Everything the dashboard needs for onboarding + today's plan + readiness,
+/// computed from the profile, live proficiency, and exam urgency. Identical logic
+/// to the desktop so both surfaces behave the same.
+nonisolated struct Anki_Confidence_StudyPlanState: @unchecked Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var hasProfile_p: Bool {
+    get {_storage._hasProfile_p}
+    set {_uniqueStorage()._hasProfile_p = newValue}
+  }
+
+  var examDate: String {
+    get {_storage._examDate}
+    set {_uniqueStorage()._examDate = newValue}
+  }
+
+  var desiredScore: UInt32 {
+    get {_storage._desiredScore}
+    set {_uniqueStorage()._desiredScore = newValue}
+  }
+
+  var currentScore: UInt32 {
+    get {_storage._currentScore}
+    set {_uniqueStorage()._currentScore = newValue}
+  }
+
+  /// -1 when unknown
+  var daysLeft: Int32 {
+    get {_storage._daysLeft}
+    set {_uniqueStorage()._daysLeft = newValue}
+  }
+
+  /// target Elo for the desired score
+  var recommendedElo: Int32 {
+    get {_storage._recommendedElo}
+    set {_uniqueStorage()._recommendedElo = newValue}
+  }
+
+  /// 0 when no data
+  var currentElo: Int32 {
+    get {_storage._currentElo}
+    set {_uniqueStorage()._currentElo = newValue}
+  }
+
+  /// 0 when no data
+  var projectedScore: Int32 {
+    get {_storage._projectedScore}
+    set {_uniqueStorage()._projectedScore = newValue}
+  }
+
+  var dayIndex: Int32 {
+    get {_storage._dayIndex}
+    set {_uniqueStorage()._dayIndex = newValue}
+  }
+
+  /// "flashcards" | "test" | "done"
+  var stage: String {
+    get {_storage._stage}
+    set {_uniqueStorage()._stage = newValue}
+  }
+
+  var focusSubjects: [String] {
+    get {_storage._focusSubjects}
+    set {_uniqueStorage()._focusSubjects = newValue}
+  }
+
+  /// focus flashcard target (urgency tier)
+  var flashcards: UInt32 {
+    get {_storage._flashcards}
+    set {_uniqueStorage()._flashcards = newValue}
+  }
+
+  var reviewCards: UInt32 {
+    get {_storage._reviewCards}
+    set {_uniqueStorage()._reviewCards = newValue}
+  }
+
+  /// mini-test length
+  var testLen: UInt32 {
+    get {_storage._testLen}
+    set {_uniqueStorage()._testLen = newValue}
+  }
+
+  /// weakest tags for the CURRENT focus
+  var weakSubtopics: [String] {
+    get {_storage._weakSubtopics}
+    set {_uniqueStorage()._weakSubtopics = newValue}
+  }
+
+  /// When the exam is near, a day has multiple focus subjects, each run as its own
+  /// flashcards -> mini-test cycle. These describe the CURRENT cycle.
+  var currentFocus: String {
+    get {_storage._currentFocus}
+    set {_uniqueStorage()._currentFocus = newValue}
+  }
+
+  /// 0-based cycle within the day
+  var focusIndex: Int32 {
+    get {_storage._focusIndex}
+    set {_uniqueStorage()._focusIndex = newValue}
+  }
+
+  /// number of focus subjects today
+  var focusTotal: Int32 {
+    get {_storage._focusTotal}
+    set {_uniqueStorage()._focusTotal = newValue}
   }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -427,6 +695,11 @@ nonisolated struct Anki_Confidence_Question: Sendable {
   /// 1/k). 0 => derived from choices.len() (or 4 if unknown).
   var kOptions: UInt32 = 0
 
+  /// Provenance: "" / "curated" for human-authored bank items; "ai_solver" for
+  /// solver-verified AI-generated items (shown with an "AI-generated" badge and
+  /// provisional, still-calibrating difficulty).
+  var source: String = String()
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -439,6 +712,13 @@ nonisolated struct Anki_Confidence_GenerateTestRequest: Sendable {
 
   /// 0 => a sensible default
   var maxQuestions: UInt32 = 0
+
+  /// Optional daily-plan focus: bias ~focus_ratio of items to this subject's
+  /// buckets (weakest subtopics first), the rest as review across other studied
+  /// concepts. Empty subject / 0 ratio => normal weak-first test.
+  var focusSubject: String = String()
+
+  var focusRatio: Double = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -978,9 +1258,49 @@ nonisolated extension Anki_Confidence_ScoreEstimate: SwiftProtobuf.Message, Swif
   }
 }
 
+nonisolated extension Anki_Confidence_TopicOverview: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".TopicOverview"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}elo\0\u{3}has_proficiency\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 2: try { try decoder.decodeSingularDoubleField(value: &self.elo) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.hasProficiency_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 1)
+    }
+    if self.elo.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.elo, fieldNumber: 2)
+    }
+    if self.hasProficiency_p != false {
+      try visitor.visitSingularBoolField(value: self.hasProficiency_p, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Anki_Confidence_TopicOverview, rhs: Anki_Confidence_TopicOverview) -> Bool {
+    if lhs.name != rhs.name {return false}
+    if lhs.elo != rhs.elo {return false}
+    if lhs.hasProficiency_p != rhs.hasProficiency_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Anki_Confidence_ConceptOverviewResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ConceptOverviewResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}concepts\0\u{1}memory\0\u{1}performance\0\u{1}readiness\0\u{3}total_cards\0\u{3}reviews_today\0\u{3}reviews_total\0\u{3}concepts_studied\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}concepts\0\u{1}memory\0\u{1}performance\0\u{1}readiness\0\u{3}total_cards\0\u{3}reviews_today\0\u{3}reviews_total\0\u{3}concepts_studied\0\u{1}topics\0\u{1}plan\0")
 
   fileprivate class _StorageClass {
     var _concepts: [Anki_Confidence_ConceptStat] = []
@@ -991,6 +1311,8 @@ nonisolated extension Anki_Confidence_ConceptOverviewResponse: SwiftProtobuf.Mes
     var _reviewsToday: UInt32 = 0
     var _reviewsTotal: UInt32 = 0
     var _conceptsStudied: UInt32 = 0
+    var _topics: [Anki_Confidence_TopicOverview] = []
+    var _plan: Anki_Confidence_StudyPlanState? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1009,6 +1331,8 @@ nonisolated extension Anki_Confidence_ConceptOverviewResponse: SwiftProtobuf.Mes
       _reviewsToday = source._reviewsToday
       _reviewsTotal = source._reviewsTotal
       _conceptsStudied = source._conceptsStudied
+      _topics = source._topics
+      _plan = source._plan
     }
   }
 
@@ -1035,6 +1359,8 @@ nonisolated extension Anki_Confidence_ConceptOverviewResponse: SwiftProtobuf.Mes
         case 6: try { try decoder.decodeSingularUInt32Field(value: &_storage._reviewsToday) }()
         case 7: try { try decoder.decodeSingularUInt32Field(value: &_storage._reviewsTotal) }()
         case 8: try { try decoder.decodeSingularUInt32Field(value: &_storage._conceptsStudied) }()
+        case 9: try { try decoder.decodeRepeatedMessageField(value: &_storage._topics) }()
+        case 10: try { try decoder.decodeSingularMessageField(value: &_storage._plan) }()
         default: break
         }
       }
@@ -1071,6 +1397,12 @@ nonisolated extension Anki_Confidence_ConceptOverviewResponse: SwiftProtobuf.Mes
       if _storage._conceptsStudied != 0 {
         try visitor.visitSingularUInt32Field(value: _storage._conceptsStudied, fieldNumber: 8)
       }
+      if !_storage._topics.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._topics, fieldNumber: 9)
+      }
+      try { if let v = _storage._plan {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1088,6 +1420,423 @@ nonisolated extension Anki_Confidence_ConceptOverviewResponse: SwiftProtobuf.Mes
         if _storage._reviewsToday != rhs_storage._reviewsToday {return false}
         if _storage._reviewsTotal != rhs_storage._reviewsTotal {return false}
         if _storage._conceptsStudied != rhs_storage._conceptsStudied {return false}
+        if _storage._topics != rhs_storage._topics {return false}
+        if _storage._plan != rhs_storage._plan {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Anki_Confidence_StudyProfile: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".StudyProfile"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}exam_date\0\u{3}desired_score\0\u{3}current_score\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.examDate) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.desiredScore) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.currentScore) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.examDate.isEmpty {
+      try visitor.visitSingularStringField(value: self.examDate, fieldNumber: 1)
+    }
+    if self.desiredScore != 0 {
+      try visitor.visitSingularUInt32Field(value: self.desiredScore, fieldNumber: 2)
+    }
+    if self.currentScore != 0 {
+      try visitor.visitSingularUInt32Field(value: self.currentScore, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Anki_Confidence_StudyProfile, rhs: Anki_Confidence_StudyProfile) -> Bool {
+    if lhs.examDate != rhs.examDate {return false}
+    if lhs.desiredScore != rhs.desiredScore {return false}
+    if lhs.currentScore != rhs.currentScore {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Anki_Confidence_SetPlanStageRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SetPlanStageRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}stage\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.stage) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.stage.isEmpty {
+      try visitor.visitSingularStringField(value: self.stage, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Anki_Confidence_SetPlanStageRequest, rhs: Anki_Confidence_SetPlanStageRequest) -> Bool {
+    if lhs.stage != rhs.stage {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Anki_Confidence_GetFlashcardsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetFlashcardsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}focus_subject\0\u{1}limit\0\u{3}weak_subtopics\0\u{3}review_limit\0\u{3}include_review\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.focusSubject) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.limit) }()
+      case 3: try { try decoder.decodeRepeatedStringField(value: &self.weakSubtopics) }()
+      case 4: try { try decoder.decodeSingularUInt32Field(value: &self.reviewLimit) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.includeReview) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.focusSubject.isEmpty {
+      try visitor.visitSingularStringField(value: self.focusSubject, fieldNumber: 1)
+    }
+    if self.limit != 0 {
+      try visitor.visitSingularUInt32Field(value: self.limit, fieldNumber: 2)
+    }
+    if !self.weakSubtopics.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.weakSubtopics, fieldNumber: 3)
+    }
+    if self.reviewLimit != 0 {
+      try visitor.visitSingularUInt32Field(value: self.reviewLimit, fieldNumber: 4)
+    }
+    if self.includeReview != false {
+      try visitor.visitSingularBoolField(value: self.includeReview, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Anki_Confidence_GetFlashcardsRequest, rhs: Anki_Confidence_GetFlashcardsRequest) -> Bool {
+    if lhs.focusSubject != rhs.focusSubject {return false}
+    if lhs.limit != rhs.limit {return false}
+    if lhs.weakSubtopics != rhs.weakSubtopics {return false}
+    if lhs.reviewLimit != rhs.reviewLimit {return false}
+    if lhs.includeReview != rhs.includeReview {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Anki_Confidence_Flashcard: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".Flashcard"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}card_id\0\u{1}question\0\u{1}answer\0\u{1}css\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self.cardID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.question) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.answer) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.css) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.cardID != 0 {
+      try visitor.visitSingularInt64Field(value: self.cardID, fieldNumber: 1)
+    }
+    if !self.question.isEmpty {
+      try visitor.visitSingularStringField(value: self.question, fieldNumber: 2)
+    }
+    if !self.answer.isEmpty {
+      try visitor.visitSingularStringField(value: self.answer, fieldNumber: 3)
+    }
+    if !self.css.isEmpty {
+      try visitor.visitSingularStringField(value: self.css, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Anki_Confidence_Flashcard, rhs: Anki_Confidence_Flashcard) -> Bool {
+    if lhs.cardID != rhs.cardID {return false}
+    if lhs.question != rhs.question {return false}
+    if lhs.answer != rhs.answer {return false}
+    if lhs.css != rhs.css {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Anki_Confidence_FlashcardBatch: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".FlashcardBatch"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}cards\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.cards) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.cards.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.cards, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Anki_Confidence_FlashcardBatch, rhs: Anki_Confidence_FlashcardBatch) -> Bool {
+    if lhs.cards != rhs.cards {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Anki_Confidence_AnswerFlashcardRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".AnswerFlashcardRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}card_id\0\u{1}confidence\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self.cardID) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.confidence) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.cardID != 0 {
+      try visitor.visitSingularInt64Field(value: self.cardID, fieldNumber: 1)
+    }
+    if self.confidence != 0 {
+      try visitor.visitSingularUInt32Field(value: self.confidence, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Anki_Confidence_AnswerFlashcardRequest, rhs: Anki_Confidence_AnswerFlashcardRequest) -> Bool {
+    if lhs.cardID != rhs.cardID {return false}
+    if lhs.confidence != rhs.confidence {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Anki_Confidence_StudyPlanState: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".StudyPlanState"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}has_profile\0\u{3}exam_date\0\u{3}desired_score\0\u{3}current_score\0\u{3}days_left\0\u{3}recommended_elo\0\u{3}current_elo\0\u{3}projected_score\0\u{3}day_index\0\u{1}stage\0\u{3}focus_subjects\0\u{1}flashcards\0\u{3}review_cards\0\u{3}test_len\0\u{3}weak_subtopics\0\u{3}current_focus\0\u{3}focus_index\0\u{3}focus_total\0")
+
+  fileprivate class _StorageClass {
+    var _hasProfile_p: Bool = false
+    var _examDate: String = String()
+    var _desiredScore: UInt32 = 0
+    var _currentScore: UInt32 = 0
+    var _daysLeft: Int32 = 0
+    var _recommendedElo: Int32 = 0
+    var _currentElo: Int32 = 0
+    var _projectedScore: Int32 = 0
+    var _dayIndex: Int32 = 0
+    var _stage: String = String()
+    var _focusSubjects: [String] = []
+    var _flashcards: UInt32 = 0
+    var _reviewCards: UInt32 = 0
+    var _testLen: UInt32 = 0
+    var _weakSubtopics: [String] = []
+    var _currentFocus: String = String()
+    var _focusIndex: Int32 = 0
+    var _focusTotal: Int32 = 0
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _hasProfile_p = source._hasProfile_p
+      _examDate = source._examDate
+      _desiredScore = source._desiredScore
+      _currentScore = source._currentScore
+      _daysLeft = source._daysLeft
+      _recommendedElo = source._recommendedElo
+      _currentElo = source._currentElo
+      _projectedScore = source._projectedScore
+      _dayIndex = source._dayIndex
+      _stage = source._stage
+      _focusSubjects = source._focusSubjects
+      _flashcards = source._flashcards
+      _reviewCards = source._reviewCards
+      _testLen = source._testLen
+      _weakSubtopics = source._weakSubtopics
+      _currentFocus = source._currentFocus
+      _focusIndex = source._focusIndex
+      _focusTotal = source._focusTotal
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularBoolField(value: &_storage._hasProfile_p) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._examDate) }()
+        case 3: try { try decoder.decodeSingularUInt32Field(value: &_storage._desiredScore) }()
+        case 4: try { try decoder.decodeSingularUInt32Field(value: &_storage._currentScore) }()
+        case 5: try { try decoder.decodeSingularInt32Field(value: &_storage._daysLeft) }()
+        case 6: try { try decoder.decodeSingularInt32Field(value: &_storage._recommendedElo) }()
+        case 7: try { try decoder.decodeSingularInt32Field(value: &_storage._currentElo) }()
+        case 8: try { try decoder.decodeSingularInt32Field(value: &_storage._projectedScore) }()
+        case 9: try { try decoder.decodeSingularInt32Field(value: &_storage._dayIndex) }()
+        case 10: try { try decoder.decodeSingularStringField(value: &_storage._stage) }()
+        case 11: try { try decoder.decodeRepeatedStringField(value: &_storage._focusSubjects) }()
+        case 12: try { try decoder.decodeSingularUInt32Field(value: &_storage._flashcards) }()
+        case 13: try { try decoder.decodeSingularUInt32Field(value: &_storage._reviewCards) }()
+        case 14: try { try decoder.decodeSingularUInt32Field(value: &_storage._testLen) }()
+        case 15: try { try decoder.decodeRepeatedStringField(value: &_storage._weakSubtopics) }()
+        case 16: try { try decoder.decodeSingularStringField(value: &_storage._currentFocus) }()
+        case 17: try { try decoder.decodeSingularInt32Field(value: &_storage._focusIndex) }()
+        case 18: try { try decoder.decodeSingularInt32Field(value: &_storage._focusTotal) }()
+        default: break
+        }
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      if _storage._hasProfile_p != false {
+        try visitor.visitSingularBoolField(value: _storage._hasProfile_p, fieldNumber: 1)
+      }
+      if !_storage._examDate.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._examDate, fieldNumber: 2)
+      }
+      if _storage._desiredScore != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._desiredScore, fieldNumber: 3)
+      }
+      if _storage._currentScore != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._currentScore, fieldNumber: 4)
+      }
+      if _storage._daysLeft != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._daysLeft, fieldNumber: 5)
+      }
+      if _storage._recommendedElo != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._recommendedElo, fieldNumber: 6)
+      }
+      if _storage._currentElo != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._currentElo, fieldNumber: 7)
+      }
+      if _storage._projectedScore != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._projectedScore, fieldNumber: 8)
+      }
+      if _storage._dayIndex != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._dayIndex, fieldNumber: 9)
+      }
+      if !_storage._stage.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._stage, fieldNumber: 10)
+      }
+      if !_storage._focusSubjects.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._focusSubjects, fieldNumber: 11)
+      }
+      if _storage._flashcards != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._flashcards, fieldNumber: 12)
+      }
+      if _storage._reviewCards != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._reviewCards, fieldNumber: 13)
+      }
+      if _storage._testLen != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._testLen, fieldNumber: 14)
+      }
+      if !_storage._weakSubtopics.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._weakSubtopics, fieldNumber: 15)
+      }
+      if !_storage._currentFocus.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._currentFocus, fieldNumber: 16)
+      }
+      if _storage._focusIndex != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._focusIndex, fieldNumber: 17)
+      }
+      if _storage._focusTotal != 0 {
+        try visitor.visitSingularInt32Field(value: _storage._focusTotal, fieldNumber: 18)
+      }
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Anki_Confidence_StudyPlanState, rhs: Anki_Confidence_StudyPlanState) -> Bool {
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._hasProfile_p != rhs_storage._hasProfile_p {return false}
+        if _storage._examDate != rhs_storage._examDate {return false}
+        if _storage._desiredScore != rhs_storage._desiredScore {return false}
+        if _storage._currentScore != rhs_storage._currentScore {return false}
+        if _storage._daysLeft != rhs_storage._daysLeft {return false}
+        if _storage._recommendedElo != rhs_storage._recommendedElo {return false}
+        if _storage._currentElo != rhs_storage._currentElo {return false}
+        if _storage._projectedScore != rhs_storage._projectedScore {return false}
+        if _storage._dayIndex != rhs_storage._dayIndex {return false}
+        if _storage._stage != rhs_storage._stage {return false}
+        if _storage._focusSubjects != rhs_storage._focusSubjects {return false}
+        if _storage._flashcards != rhs_storage._flashcards {return false}
+        if _storage._reviewCards != rhs_storage._reviewCards {return false}
+        if _storage._testLen != rhs_storage._testLen {return false}
+        if _storage._weakSubtopics != rhs_storage._weakSubtopics {return false}
+        if _storage._currentFocus != rhs_storage._currentFocus {return false}
+        if _storage._focusIndex != rhs_storage._focusIndex {return false}
+        if _storage._focusTotal != rhs_storage._focusTotal {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -1179,7 +1928,7 @@ nonisolated extension Anki_Confidence_QuestionConcept: SwiftProtobuf.Message, Sw
 
 nonisolated extension Anki_Confidence_Question: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Question"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}bucket\0\u{1}subject\0\u{1}topic\0\u{1}difficulty\0\u{2}\u{2}stem\0\u{1}choices\0\u{3}correct_index\0\u{3}is_trap\0\u{1}subconcept\0\u{3}target_elo\0\u{1}concepts\0\u{1}image\0\u{1}skill\0\u{3}k_options\0\u{c}\u{6}\u{1}")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}bucket\0\u{1}subject\0\u{1}topic\0\u{1}difficulty\0\u{2}\u{2}stem\0\u{1}choices\0\u{3}correct_index\0\u{3}is_trap\0\u{1}subconcept\0\u{3}target_elo\0\u{1}concepts\0\u{1}image\0\u{1}skill\0\u{3}k_options\0\u{1}source\0\u{c}\u{6}\u{1}")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1202,6 +1951,7 @@ nonisolated extension Anki_Confidence_Question: SwiftProtobuf.Message, SwiftProt
       case 14: try { try decoder.decodeSingularStringField(value: &self.image) }()
       case 15: try { try decoder.decodeSingularStringField(value: &self.skill) }()
       case 16: try { try decoder.decodeSingularUInt32Field(value: &self.kOptions) }()
+      case 17: try { try decoder.decodeSingularStringField(value: &self.source) }()
       default: break
       }
     }
@@ -1253,6 +2003,9 @@ nonisolated extension Anki_Confidence_Question: SwiftProtobuf.Message, SwiftProt
     if self.kOptions != 0 {
       try visitor.visitSingularUInt32Field(value: self.kOptions, fieldNumber: 16)
     }
+    if !self.source.isEmpty {
+      try visitor.visitSingularStringField(value: self.source, fieldNumber: 17)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1272,6 +2025,7 @@ nonisolated extension Anki_Confidence_Question: SwiftProtobuf.Message, SwiftProt
     if lhs.image != rhs.image {return false}
     if lhs.skill != rhs.skill {return false}
     if lhs.kOptions != rhs.kOptions {return false}
+    if lhs.source != rhs.source {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1279,7 +2033,7 @@ nonisolated extension Anki_Confidence_Question: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Anki_Confidence_GenerateTestRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GenerateTestRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}max_questions\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}max_questions\0\u{3}focus_subject\0\u{3}focus_ratio\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1288,6 +2042,8 @@ nonisolated extension Anki_Confidence_GenerateTestRequest: SwiftProtobuf.Message
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularUInt32Field(value: &self.maxQuestions) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.focusSubject) }()
+      case 3: try { try decoder.decodeSingularDoubleField(value: &self.focusRatio) }()
       default: break
       }
     }
@@ -1297,11 +2053,19 @@ nonisolated extension Anki_Confidence_GenerateTestRequest: SwiftProtobuf.Message
     if self.maxQuestions != 0 {
       try visitor.visitSingularUInt32Field(value: self.maxQuestions, fieldNumber: 1)
     }
+    if !self.focusSubject.isEmpty {
+      try visitor.visitSingularStringField(value: self.focusSubject, fieldNumber: 2)
+    }
+    if self.focusRatio.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.focusRatio, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Anki_Confidence_GenerateTestRequest, rhs: Anki_Confidence_GenerateTestRequest) -> Bool {
     if lhs.maxQuestions != rhs.maxQuestions {return false}
+    if lhs.focusSubject != rhs.focusSubject {return false}
+    if lhs.focusRatio != rhs.focusRatio {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

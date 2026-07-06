@@ -1,0 +1,328 @@
+{
+  "n_concepts": 30,
+  "wording": {
+    "mean_similarity": 0.161,
+    "median_similarity": 0.185,
+    "too_similar": 0,
+    "threshold": 0.7
+  },
+  "simulation": {
+    "mean_recall": 0.712,
+    "mean_performance": 0.699,
+    "mean_gap": 0.013,
+    "memorizer_gap": 0.145,
+    "corr_recall_performance": 0.495,
+    "corr_perf_reasoning": 0.996,
+    "corr_perf_memory": 0.539,
+    "axis_separation": 0.457,
+    "trials_per_concept": 400,
+    "note": "Outcomes are a labeled simulation; the wording divergence is real bank data."
+  },
+  "claims": {
+    "min_memorizer_gap": 0.1,
+    "min_axis_separation": 0.3,
+    "passed": true
+  },
+  "per_concept": [
+    {
+      "concept": "Behavioral::Behavior::Behavior",
+      "memorizer": true,
+      "true_memory": 0.686,
+      "true_reasoning": 0.42,
+      "measured_recall": 0.698,
+      "measured_performance": 0.581,
+      "gap": 0.116,
+      "stem_similarity": 0.265
+    },
+    {
+      "concept": "Behavioral::Identity::Identity",
+      "memorizer": true,
+      "true_memory": 0.636,
+      "true_reasoning": 0.292,
+      "measured_recall": 0.63,
+      "measured_performance": 0.476,
+      "gap": 0.154,
+      "stem_similarity": 0.209
+    },
+    {
+      "concept": "Behavioral::Learning::Learning",
+      "memorizer": true,
+      "true_memory": 0.778,
+      "true_reasoning": 0.362,
+      "measured_recall": 0.802,
+      "measured_performance": 0.524,
+      "gap": 0.279,
+      "stem_similarity": 0.005
+    },
+    {
+      "concept": "Behavioral::Memory::Memory",
+      "memorizer": false,
+      "true_memory": 0.935,
+      "true_reasoning": 0.908,
+      "measured_recall": 0.935,
+      "measured_performance": 0.929,
+      "gap": 0.006,
+      "stem_similarity": 0.03
+    },
+    {
+      "concept": "Behavioral::Motivation::Motivation",
+      "memorizer": true,
+      "true_memory": 0.815,
+      "true_reasoning": 0.4,
+      "measured_recall": 0.8,
+      "measured_performance": 0.566,
+      "gap": 0.234,
+      "stem_similarity": 0.342
+    },
+    {
+      "concept": "Behavioral::Sensation_and_Perception::Visual",
+      "memorizer": false,
+      "true_memory": 0.743,
+      "true_reasoning": 0.853,
+      "measured_recall": 0.73,
+      "measured_performance": 0.88,
+      "gap": -0.15,
+      "stem_similarity": 0.015
+    },
+    {
+      "concept": "Behavioral::Social::Social_Interaction",
+      "memorizer": true,
+      "true_memory": 0.622,
+      "true_reasoning": 0.359,
+      "measured_recall": 0.672,
+      "measured_performance": 0.507,
+      "gap": 0.165,
+      "stem_similarity": 0.276
+    },
+    {
+      "concept": "Behavioral::Social::Social_Perception",
+      "memorizer": false,
+      "true_memory": 0.889,
+      "true_reasoning": 0.836,
+      "measured_recall": 0.87,
+      "measured_performance": 0.868,
+      "gap": 0.002,
+      "stem_similarity": 0.328
+    },
+    {
+      "concept": "Behavioral::Social::Social_Stratification",
+      "memorizer": false,
+      "true_memory": 0.59,
+      "true_reasoning": 0.662,
+      "measured_recall": 0.575,
+      "measured_performance": 0.762,
+      "gap": -0.188,
+      "stem_similarity": 0.176
+    },
+    {
+      "concept": "Behavioral::Social::Socialization",
+      "memorizer": false,
+      "true_memory": 0.81,
+      "true_reasoning": 0.73,
+      "measured_recall": 0.792,
+      "measured_performance": 0.806,
+      "gap": -0.014,
+      "stem_similarity": 0.175
+    },
+    {
+      "concept": "Behavioral::Stress::Stress",
+      "memorizer": false,
+      "true_memory": 0.677,
+      "true_reasoning": 0.613,
+      "measured_recall": 0.662,
+      "measured_performance": 0.729,
+      "gap": -0.066,
+      "stem_similarity": 0.343
+    },
+    {
+      "concept": "Biochemistry::Amino_Acids::Amino_Acids",
+      "memorizer": true,
+      "true_memory": 0.576,
+      "true_reasoning": 0.292,
+      "measured_recall": 0.59,
+      "measured_performance": 0.492,
+      "gap": 0.097,
+      "stem_similarity": 0.264
+    },
+    {
+      "concept": "Biochemistry::Biosignaling::Biosignaling",
+      "memorizer": false,
+      "true_memory": 0.7,
+      "true_reasoning": 0.74,
+      "measured_recall": 0.693,
+      "measured_performance": 0.8,
+      "gap": -0.108,
+      "stem_similarity": 0.014
+    },
+    {
+      "concept": "Biochemistry::Cell_Membrane::Cell_Membrane",
+      "memorizer": true,
+      "true_memory": 0.847,
+      "true_reasoning": 0.443,
+      "measured_recall": 0.825,
+      "measured_performance": 0.611,
+      "gap": 0.214,
+      "stem_similarity": 0.187
+    },
+    {
+      "concept": "Biochemistry::DNA_and_RNA::RNA_Processing",
+      "memorizer": true,
+      "true_memory": 0.759,
+      "true_reasoning": 0.428,
+      "measured_recall": 0.728,
+      "measured_performance": 0.573,
+      "gap": 0.155,
+      "stem_similarity": 0.011
+    },
+    {
+      "concept": "Biochemistry::DNA_and_RNA::Repair",
+      "memorizer": false,
+      "true_memory": 0.717,
+      "true_reasoning": 0.648,
+      "measured_recall": 0.693,
+      "measured_performance": 0.731,
+      "gap": -0.039,
+      "stem_similarity": 0.198
+    },
+    {
+      "concept": "Biochemistry::DNA_and_RNA::Transcription",
+      "memorizer": false,
+      "true_memory": 0.857,
+      "true_reasoning": 0.815,
+      "measured_recall": 0.845,
+      "measured_performance": 0.877,
+      "gap": -0.032,
+      "stem_similarity": 0.007
+    },
+    {
+      "concept": "Biochemistry::DNA_and_RNA::Translation",
+      "memorizer": true,
+      "true_memory": 0.697,
+      "true_reasoning": 0.452,
+      "measured_recall": 0.685,
+      "measured_performance": 0.564,
+      "gap": 0.121,
+      "stem_similarity": 0.009
+    },
+    {
+      "concept": "Biochemistry::Enzymes::Enzymes",
+      "memorizer": false,
+      "true_memory": 0.648,
+      "true_reasoning": 0.637,
+      "measured_recall": 0.67,
+      "measured_performance": 0.729,
+      "gap": -0.059,
+      "stem_similarity": 0.263
+    },
+    {
+      "concept": "Biochemistry::Lab_Techniques::Lab_Techniques",
+      "memorizer": true,
+      "true_memory": 0.593,
+      "true_reasoning": 0.399,
+      "measured_recall": 0.605,
+      "measured_performance": 0.569,
+      "gap": 0.036,
+      "stem_similarity": 0.011
+    },
+    {
+      "concept": "Biochemistry::Metabolism::Glucose_Transport",
+      "memorizer": false,
+      "true_memory": 0.569,
+      "true_reasoning": 0.492,
+      "measured_recall": 0.583,
+      "measured_performance": 0.629,
+      "gap": -0.046,
+      "stem_similarity": 0.378
+    },
+    {
+      "concept": "Biochemistry::Metabolism::Glycogen",
+      "memorizer": false,
+      "true_memory": 0.68,
+      "true_reasoning": 0.745,
+      "measured_recall": 0.667,
+      "measured_performance": 0.807,
+      "gap": -0.14,
+      "stem_similarity": 0.183
+    },
+    {
+      "concept": "Biochemistry::Metabolism::Metabolism",
+      "memorizer": false,
+      "true_memory": 0.573,
+      "true_reasoning": 0.516,
+      "measured_recall": 0.608,
+      "measured_performance": 0.651,
+      "gap": -0.044,
+      "stem_similarity": 0.014
+    },
+    {
+      "concept": "Biology::Development::Development",
+      "memorizer": false,
+      "true_memory": 0.654,
+      "true_reasoning": 0.664,
+      "measured_recall": 0.662,
+      "measured_performance": 0.748,
+      "gap": -0.085,
+      "stem_similarity": 0.025
+    },
+    {
+      "concept": "Biology::Endocrine::Endocrine",
+      "memorizer": false,
+      "true_memory": 0.706,
+      "true_reasoning": 0.846,
+      "measured_recall": 0.66,
+      "measured_performance": 0.886,
+      "gap": -0.226,
+      "stem_similarity": 0.359
+    },
+    {
+      "concept": "Biology::Genetics::Genetics",
+      "memorizer": false,
+      "true_memory": 0.883,
+      "true_reasoning": 0.816,
+      "measured_recall": 0.873,
+      "measured_performance": 0.863,
+      "gap": 0.01,
+      "stem_similarity": 0.037
+    },
+    {
+      "concept": "Biology::Kidney::Kidney",
+      "memorizer": false,
+      "true_memory": 0.815,
+      "true_reasoning": 0.881,
+      "measured_recall": 0.8,
+      "measured_performance": 0.907,
+      "gap": -0.107,
+      "stem_similarity": 0.259
+    },
+    {
+      "concept": "Biology::Nervous_System::Action_Potential",
+      "memorizer": true,
+      "true_memory": 0.593,
+      "true_reasoning": 0.384,
+      "measured_recall": 0.627,
+      "measured_performance": 0.56,
+      "gap": 0.067,
+      "stem_similarity": 0.191
+    },
+    {
+      "concept": "Biology::Reproduction::Cell_Cycle",
+      "memorizer": false,
+      "true_memory": 0.77,
+      "true_reasoning": 0.723,
+      "measured_recall": 0.752,
+      "measured_performance": 0.81,
+      "gap": -0.058,
+      "stem_similarity": 0.205
+    },
+    {
+      "concept": "Biology::Reproduction::Genes",
+      "memorizer": true,
+      "true_memory": 0.686,
+      "true_reasoning": 0.405,
+      "measured_recall": 0.637,
+      "measured_performance": 0.535,
+      "gap": 0.102,
+      "stem_similarity": 0.039
+    }
+  ]
+}

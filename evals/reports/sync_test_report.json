@@ -1,0 +1,16 @@
+{
+  "disjoint": {
+    "phone_reviews": 10,
+    "desktop_reviews": 10,
+    "merged_total": 20,
+    "all_present": true,
+    "no_duplicates": true,
+    "exactly_20": true
+  },
+  "same_card_conflict": {
+    "reviews_preserved": 2,
+    "winner": "B",
+    "rule": "reviews union by id; card scheduling state last-writer-wins by mod time"
+  },
+  "passed": true
+}

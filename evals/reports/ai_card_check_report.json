@@ -1,0 +1,246 @@
+{
+  "sample_size": 50,
+  "counts": {
+    "correct_useful": 19,
+    "wrong": 4,
+    "bad_teaching": 27
+  },
+  "correct_useful_rate": 0.38,
+  "batch_quality_target": {
+    "max_wrong": 0,
+    "min_correct_useful_rate": 0.8
+  },
+  "batch_meets_cutoff": false,
+  "gate_validated_on_gold": true,
+  "shippable_after_blocking": 19,
+  "blocked_card_ids": [
+    499,
+    530,
+    439,
+    405,
+    549,
+    514,
+    523,
+    531,
+    502,
+    557,
+    450,
+    572,
+    547,
+    367,
+    562,
+    555,
+    452,
+    442,
+    542,
+    370,
+    518,
+    520,
+    369,
+    414,
+    448,
+    548,
+    533,
+    368,
+    372,
+    444,
+    386
+  ],
+  "gold_control": {
+    "counts": {
+      "correct_useful": 49,
+      "wrong": 1,
+      "bad_teaching": 0
+    },
+    "correct_useful_rate": 0.98
+  },
+  "flagged": [
+    {
+      "id": 499,
+      "category": "wrong",
+      "reason": "correct answer repeated verbatim as a distractor (2 correct options)",
+      "stem": "What is the pH of a 0.05 M solution of a strong monoprotic acid (e.g., HCl)?"
+    },
+    {
+      "id": 530,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #526 (same question & answer)",
+      "stem": "A cell has E° = -0.76 V and transfers n = 1 electrons. What is the cell potential when the"
+    },
+    {
+      "id": 439,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #437 (same question & answer)",
+      "stem": "Two point charges of 2e-06 C and 1e-06 C are separated by 0.5 m. What is the magnitude of "
+    },
+    {
+      "id": 405,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #402 (same question & answer)",
+      "stem": "A 1 kg cart moving at 6 m/s collides with and sticks to a stationary 8 kg cart. What is th"
+    },
+    {
+      "id": 549,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #551 (same question & answer)",
+      "stem": "An enzyme has Vmax = 100 µmol/min and Km = 10 mM. What is the initial reaction velocity at"
+    },
+    {
+      "id": 514,
+      "category": "wrong",
+      "reason": "correct answer repeated verbatim as a distractor (2 correct options)",
+      "stem": "At 298 K, a reaction has an equilibrium constant K = 1e+03. What is ΔG°? (R = 8.314 J/mol·"
+    },
+    {
+      "id": 523,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #519 (same question & answer)",
+      "stem": "A first-order reaction has a rate constant k = 0.05 s⁻¹. What is its half-life?"
+    },
+    {
+      "id": 531,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #534 (same question & answer)",
+      "stem": "What is the freezing-point depression of a 1.5 molal aqueous solution of glucose? (Kf = 1."
+    },
+    {
+      "id": 502,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #503 (same question & answer)",
+      "stem": "A salt MX₂ dissociates as MX₂ → M²⁺ + 2 X⁻ with Ksp = 4.0e-12. What is its molar solubilit"
+    },
+    {
+      "id": 557,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #555 (same question & answer)",
+      "stem": "A competitive inhibitor is present at [I] = 10 µM with Ki = 5 µM. If the enzyme's true Km "
+    },
+    {
+      "id": 450,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #449 (same question & answer)",
+      "stem": "An object is placed 60 cm from a thin converging lens of focal length 10 cm. What is the i"
+    },
+    {
+      "id": 572,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #567 (same question & answer)",
+      "stem": "Two organisms heterozygous at 3 independently-assorting gene pair(s) are crossed (AaBbCc×A"
+    },
+    {
+      "id": 547,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #545 (same question & answer)",
+      "stem": "For the reaction 1 A → 4 B, how many moles of B are produced from 3 mol of A (A in excess "
+    },
+    {
+      "id": 367,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #368 (same question & answer)",
+      "stem": "An object moving at 4 m/s undergoes a constant acceleration of 2 m/s² for 5 s. What is its"
+    },
+    {
+      "id": 562,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #564 (same question & answer)",
+      "stem": "In a population at Hardy–Weinberg equilibrium, 0.01 of individuals show the recessive phen"
+    },
+    {
+      "id": 555,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #556 (same question & answer)",
+      "stem": "A competitive inhibitor is present at [I] = 5 µM with Ki = 10 µM. If the enzyme's true Km "
+    },
+    {
+      "id": 452,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #448 (same question & answer)",
+      "stem": "An object is placed 60 cm from a thin converging lens of focal length 20 cm. What is the i"
+    },
+    {
+      "id": 442,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #441 (same question & answer)",
+      "stem": "A wave has frequency 1000 Hz and wavelength 0.75 m. What is its speed?"
+    },
+    {
+      "id": 542,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #537 (same question & answer)",
+      "stem": "What is the osmotic pressure of a 1.0 M solution of a solute that dissociates into 2 parti"
+    },
+    {
+      "id": 370,
+      "category": "wrong",
+      "reason": "correct answer repeated verbatim as a distractor (2 correct options)",
+      "stem": "An object moving at 0 m/s undergoes a constant acceleration of 5 m/s² for 2 s. What is its"
+    },
+    {
+      "id": 518,
+      "category": "wrong",
+      "reason": "correct answer repeated verbatim as a distractor (2 correct options)",
+      "stem": "At 298 K, a reaction has an equilibrium constant K = 1e-01. What is ΔG°? (R = 8.314 J/mol·"
+    },
+    {
+      "id": 520,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #521 (same question & answer)",
+      "stem": "A first-order reaction has a rate constant k = 0.02 s⁻¹. What is its half-life?"
+    },
+    {
+      "id": 369,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #367 (same question & answer)",
+      "stem": "An object moving at 5 m/s undergoes a constant acceleration of 4 m/s² for 2 s. What is its"
+    },
+    {
+      "id": 414,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #416 (same question & answer)",
+      "stem": "An object of volume 0.001 m³ is fully submerged in a fluid of density 1000 kg/m³. What is "
+    },
+    {
+      "id": 448,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #451 (same question & answer)",
+      "stem": "An object is placed 50 cm from a thin converging lens of focal length 25 cm. What is the i"
+    },
+    {
+      "id": 548,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #543 (same question & answer)",
+      "stem": "For the reaction 2 A → 1 B, how many moles of B are produced from 6 mol of A (A in excess "
+    },
+    {
+      "id": 533,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #535 (same question & answer)",
+      "stem": "What is the freezing-point depression of a 2.0 molal aqueous solution of glucose? (Kf = 1."
+    },
+    {
+      "id": 368,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #367 (same question & answer)",
+      "stem": "An object moving at 4 m/s undergoes a constant acceleration of 5 m/s² for 2 s. What is its"
+    },
+    {
+      "id": 372,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #367 (same question & answer)",
+      "stem": "An object moving at 8 m/s undergoes a constant acceleration of 2 m/s² for 4 s. What is its"
+    },
+    {
+      "id": 444,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #441 (same question & answer)",
+      "stem": "A wave has frequency 100 Hz and wavelength 0.5 m. What is its speed?"
+    },
+    {
+      "id": 386,
+      "category": "bad_teaching",
+      "reason": "duplicate of card #385 (same question & answer)",
+      "stem": "A block slides down a frictionless incline angled at 37° above the horizontal. What is the"
+    }
+  ],
+  "passed": true
+}

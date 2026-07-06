@@ -1,0 +1,15 @@
+{
+  "items": 216,
+  "accuracy": {
+    "chance": 0.25,
+    "keyword": 0.1667,
+    "vector": 0.1574,
+    "ai": 0.9815
+  },
+  "ai_lift_over_best_lexical": 0.8148,
+  "claim": {
+    "min_lift": 0.3,
+    "passed": true
+  },
+  "note": "AI = recorded blind-solve verdict; lexical baselines computed offline here."
+}

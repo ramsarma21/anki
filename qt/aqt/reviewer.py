@@ -955,8 +955,8 @@ timerStopped = false;
             3: tr.studying_good(),
             4: tr.studying_easy(),
         }
-        # A single axis: confidence in your own recall (not "ease"). The mapped
-        # 1-10 value is shown subtly so power users learn the scale.
+        # A single axis: confidence in your own recall (not "ease"). Each choice
+        # carries an emoji so the level reads at a glance without a numeric scale.
         choice_labels = {
             1: "Guess",
             2: "Unsure",
@@ -964,29 +964,24 @@ timerStopped = false;
             4: "Confident",
             5: "Certain",
         }
+        choice_emoji = {1: "🎲", 2: "🤔", 3: "🙂", 4: "😎", 5: "💯"}
 
         def but(choice: int) -> str:
             reported = choice * 2  # 1-5 choice -> 1-10 self-report.
             ease = confidence_to_ease(reported)
-            # Tooltip keeps the FSRS grade + interval for power users, but the
-            # visible label is confidence-only.
-            title = (
-                f"{choice_labels[choice]} · {reported}/10 · {grade_names.get(ease, '')}"
-            )
+            # Tooltip keeps the FSRS grade + interval for power users; the visible
+            # label is confidence-only.
+            title = f"{choice_labels[choice]} · {grade_names.get(ease, '')}"
             if self.mw.col.conf["estTimes"] and ease - 1 < len(labels):
                 title = f"{title} · {labels[ease - 1]}"
             # data-ease carries the 1-10 value so spacebar (selectedAnswerButton)
-            # answers with the focused choice; #defease is the neutral default.
-            extra = 'id="defease" ' if choice == 3 else ""
-            # A small gauge that fills 20%->100% left-to-right encodes "how sure"
-            # at a glance, using the single brand accent (no rainbow).
-            fill = choice * 20
+            # answers with the focused choice; the neutral spacebar default (6) is
+            # handled in _onAnswerButton, so no choice is pre-highlighted.
             return (
-                f'<button {extra}class="conf-btn" title="{html.escape(title)}" '
+                f'<button class="conf-btn" title="{html.escape(title)}" '
                 f'data-ease="{reported}" onclick=\'pycmd("conf:{reported}");\'>'
+                f'<span class="conf-emoji">{choice_emoji[choice]}</span>'
                 f'<span class="conf-label">{html.escape(choice_labels[choice])}</span>'
-                f'<span class="conf-num">{reported}/10</span>'
-                f'<span class="conf-gauge"><span style="width:{fill}%"></span></span>'
                 "</button>"
             )
 
@@ -1337,42 +1332,45 @@ body{margin:0;padding:0;
 #time{opacity:.55;font-weight:600;}
 """
 
-# The confidence selector, redesigned as a single rounded segmented control
-# (matching the nav's rounded, gold-accented style). Each segment shows the
-# label, its subtle 1-10 value, and a little gauge that fills left-to-right so
-# "more sure" reads at a glance -- one accent colour, no rainbow.
+# The confidence selector: a single rounded segmented control (matching the
+# nav's rounded, gold-accented style). Each segment shows an emoji + label so
+# "how sure" reads at a glance -- one accent colour, no numbers, no rainbow. The
+# control shrinks responsively so it never collides with the Back/Edit controls
+# when the window isn't expanded.
 _CONF_BUTTONS_CSS = """
 .conf-wrap{display:inline-flex;flex-direction:column;align-items:center;gap:9px;
-  max-width:100%;box-sizing:border-box;padding:0 10px;
+  max-width:100%;box-sizing:border-box;padding:0 8px;
   font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
 .conf-prompt{opacity:.6;font-size:.85em;font-weight:600;letter-spacing:.01em;}
-.conf-seg{display:flex;flex-wrap:nowrap;justify-content:center;gap:5px;padding:5px;
+.conf-seg{display:flex;flex-wrap:nowrap;justify-content:center;gap:6px;padding:5px;
   border-radius:16px;max-width:100%;box-sizing:border-box;
   background:color-mix(in srgb,currentColor 5%,transparent);
   border:1px solid color-mix(in srgb,currentColor 11%,transparent);}
 .conf-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;
-  gap:4px;min-width:82px;margin:0 !important;position:static !important;
-  padding:9px 12px 8px;border-radius:12px;cursor:pointer;border:0;background:transparent;
+  gap:3px;min-width:76px;flex:0 1 auto;margin:0 !important;position:static !important;
+  padding:8px 12px;border-radius:12px;cursor:pointer;border:0;background:transparent;
   color:inherit;font:inherit;line-height:1.1;white-space:nowrap;
   transition:background .12s,transform .06s,box-shadow .12s;}
-/* Narrow window ("not tabbed in"): drop the x/10 numbers and shrink the
-   segments so all five options always fit on one row instead of being clipped. */
-@media (max-width:600px){
-  .conf-num{display:none;}
-  .conf-seg{gap:3px;}
-  .conf-btn{min-width:58px;padding:8px 8px 7px;}
-}
 .conf-btn:hover{background:color-mix(in srgb,var(--don-gold,#e8b923) 16%,transparent);}
 .conf-btn:active{transform:translateY(1px);}
-.conf-btn:focus,.conf-btn#defease{outline:none;
+.conf-btn:focus-visible{outline:none;
   background:color-mix(in srgb,var(--don-gold,#e8b923) 20%,transparent);
   box-shadow:0 0 0 2px color-mix(in srgb,var(--don-gold,#e8b923) 55%,transparent);}
-.conf-label{font-weight:700;font-size:.93em;}
-.conf-num{opacity:.5;font-size:.71em;font-weight:600;letter-spacing:.02em;}
-.conf-gauge{width:100%;height:4px;border-radius:999px;margin-top:1px;overflow:hidden;
-  background:color-mix(in srgb,currentColor 14%,transparent);}
-.conf-gauge>span{display:block;height:100%;border-radius:999px;
-  background:var(--don-gold,#e8b923);}
+.conf-emoji{font-size:1.3em;line-height:1;}
+.conf-label{font-weight:700;font-size:.9em;}
+/* Not-expanded window: shrink the segments so all five always fit on one row
+   without crowding the Back/Edit controls. */
+@media (max-width:800px){
+  .conf-seg{gap:4px;padding:4px;}
+  .conf-btn{min-width:0;padding:7px 9px;}
+  .conf-label{font-size:.78em;}
+}
+/* Narrow: emoji-only so the row can never collide with Back/Edit. */
+@media (max-width:620px){
+  .conf-label{display:none;}
+  .conf-emoji{font-size:1.5em;}
+  .conf-btn{padding:8px 10px;}
+}
 """
 
 # Reviewer card surface + the quiet reveal-time signals. Kept minimal so it does

@@ -279,6 +279,10 @@ struct SeedQuestion {
     /// concept) => no extra gate beyond the primary bucket being seen.
     #[serde(default)]
     concepts: Vec<String>,
+    /// Provenance: "" / "curated" for human-authored items; "ai_solver" for
+    /// solver-verified AI-generated items (surfaced with an "AI-generated" badge).
+    #[serde(default)]
+    source: String,
 }
 
 #[derive(Deserialize)]
@@ -454,6 +458,10 @@ const TEST_HISTORY_KEY: &str = "meercatTests";
 /// Synced config key holding per-question last-seen timestamps.
 const QUESTION_SEEN_KEY: &str = "meercatQSeen";
 
+/// Synced config key: the highest revlog id at the last reset. Memory folding
+/// starts AFTER this id, so a reset zeroes Memory Elo without touching revlog.
+const MEMORY_FOLD_EPOCH_KEY: &str = "meercatFoldEpoch";
+
 /// One completed test attempt as persisted in config.
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct StoredAttempt {
@@ -531,12 +539,64 @@ impl StoredAttempt {
 }
 
 impl Collection {
-    /// Load a bucket's proficiency state, migrated to the current schema.
+    /// Load a bucket's proficiency state, migrated to the current schema. A
+    /// fresh bucket (no folded reviews yet) starts its memory-fold cursor at the
+    /// reset epoch, so pre-reset flashcard reviews are not re-folded.
+    /// The revlog-id baseline recorded at the last MeerCAT reset (0 if never
+    /// reset). Reviews with a larger id happened "since reset"; the dashboard
+    /// counts only those so its cards-studied / coverage tiles zero out on reset
+    /// without deleting revlog (which would break FSRS scheduling).
+    pub(crate) fn memory_fold_epoch(&self) -> i64 {
+        self.get_config_optional::<i64, _>(MEMORY_FOLD_EPOCH_KEY)
+            .unwrap_or(0)
+    }
+
     fn load_prof_state(&self, bucket: &str) -> BucketProficiencyState {
         let s: BucketProficiencyState = self
             .get_config_optional(proficiency_config_key(bucket).as_str())
             .unwrap_or_default();
-        s.migrated()
+        let mut s = s.migrated();
+        if s.last_revlog_id == 0 {
+            if let Some(epoch) = self.get_config_optional::<i64, _>(MEMORY_FOLD_EPOCH_KEY) {
+                s.last_revlog_id = epoch;
+            }
+        }
+        s
+    }
+
+    /// Wipe all per-user MeerCAT progress: every `meercatProf:*` bucket state,
+    /// the test history, per-question seen-state, and the study profile + plan
+    /// (so the app returns to onboarding on EVERY device, not just desktop);
+    /// then record the current max revlog id as the memory fold epoch so Memory
+    /// Elo restarts at 0 (flashcards, FSRS state, and the question bank are
+    /// untouched).
+    pub(super) fn reset_meercat_state_inner(&mut self) -> Result<()> {
+        let prof_keys: Vec<String> = self
+            .storage
+            .db()
+            .prepare("SELECT key FROM config WHERE key LIKE 'meercatProf:%'")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        let epoch: i64 = self.storage.db().query_row(
+            "SELECT coalesce(max(id), 0) FROM revlog",
+            [],
+            |r| r.get(0),
+        )?;
+        self.transact_no_undo(|col| {
+            for key in &prof_keys {
+                col.remove_config_inner(key.as_str())?;
+            }
+            col.remove_config_inner(TEST_HISTORY_KEY)?;
+            col.remove_config_inner(QUESTION_SEEN_KEY)?;
+            // Clearing the profile/plan sends the app back to onboarding (a true
+            // clean slate) on reset — desktop already did this in Python; doing
+            // it here makes mobile's reset behave identically.
+            col.remove_config_inner(super::study_plan::PROFILE_KEY)?;
+            col.remove_config_inner(super::study_plan::PLAN_KEY)?;
+            col.remove_config_inner("meercatTestsTaken")?;
+            col.set_config(MEMORY_FOLD_EPOCH_KEY, &epoch)?;
+            Ok(())
+        })
     }
 
     /// Fold every studied bucket's new flashcard reviews into its memory Elo,
@@ -556,21 +616,39 @@ impl Collection {
         let mut buckets: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for tags in tag_rows {
             if let Some(tag) = first_hierarchical_tag(&tags) {
-                buckets.insert(format!("tag:{tag}"));
+                // CARS cards fold into their `cars:X` skill bucket (the same one
+                // CARS questions feed); every other tag is its own bucket.
+                let bucket = super::cars_bucket_for_tag(&tag)
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("tag:{tag}"));
+                buckets.insert(bucket);
             }
         }
         if buckets.is_empty() {
             return Ok(());
         }
+        // Compute the folds with pure reads first, collecting only the buckets
+        // whose cursor actually advanced. We must NOT open a transaction when
+        // there is nothing to persist: transact_no_undo always bumps col.mod
+        // (see collection/transact.rs), so a read-only overview would dirty the
+        // collection every call, making the periodic background sync believe
+        // there are changes and re-render the dashboard forever (visible as a
+        // constant ~3s flicker / main-thread stall).
+        let mut pending: Vec<(String, BucketProficiencyState)> = Vec::new();
+        for bucket in &buckets {
+            let mut state = self.load_prof_state(bucket);
+            let before = state.last_revlog_id;
+            self.fold_reviews_into_state(bucket, &mut state)?;
+            if state.last_revlog_id != before {
+                pending.push((proficiency_config_key(bucket), state));
+            }
+        }
+        if pending.is_empty() {
+            return Ok(());
+        }
         self.transact_no_undo(|col| {
-            for bucket in &buckets {
-                let key = proficiency_config_key(bucket);
-                let mut state = col.load_prof_state(bucket);
-                let before = state.last_revlog_id;
-                col.fold_reviews_into_state(bucket, &mut state)?;
-                if state.last_revlog_id != before {
-                    col.set_config(key.as_str(), &state)?;
-                }
+            for (key, state) in &pending {
+                col.set_config(key.as_str(), state)?;
             }
             Ok(())
         })
@@ -583,7 +661,13 @@ impl Collection {
         bucket: &str,
         state: &mut BucketProficiencyState,
     ) -> Result<()> {
-        let Some(tag) = bucket.strip_prefix("tag:") else {
+        // Normal buckets are `tag:<tag>`; CARS skill buckets map to their
+        // canonical flashcard tag so CARS memory folds like any other subject.
+        let tag = if let Some(t) = bucket.strip_prefix("tag:") {
+            t.to_string()
+        } else if let Some(t) = super::cars_tag_for_bucket(bucket) {
+            t.to_string()
+        } else {
             return Ok(());
         };
         let pattern = format!("% {tag} %");
@@ -676,6 +760,18 @@ impl Collection {
         self.fold_all_memory_streams()?;
 
         let bank = load_bank();
+        // AI-off mode (shared by desktop + mobile): when `meercatAiEnabled` is
+        // explicitly false, drop AI-generated items so the app runs on the
+        // human-curated bank only and still produces a score. Default true keeps
+        // current behaviour.
+        let ai_enabled = self
+            .get_config_optional::<bool, _>("meercatAiEnabled")
+            .unwrap_or(true);
+        let bank: Vec<SeedQuestion> = if ai_enabled {
+            bank
+        } else {
+            bank.into_iter().filter(|q| q.source != "ai_solver").collect()
+        };
         if bank.is_empty() {
             return Ok(GeneratedTest {
                 questions: vec![],
@@ -697,7 +793,9 @@ impl Collection {
 
         let mut picks: Vec<BucketPick> = Vec::new();
         for bucket in &buckets {
-            if !seen.contains(&bucket.key) {
+            // CARS has no flashcards, so it is exempt from the seen-gate;
+            // every other concept must have been studied to unlock.
+            if !super::is_cars_bucket(&bucket.key) && !seen.contains(&bucket.key) {
                 continue;
             }
             let bucket_sub = normalize_topic(&bucket.subconcept);
@@ -724,6 +822,7 @@ impl Collection {
             };
             picks.push(BucketPick {
                 bucket_key: bucket.key.clone(),
+                subject: bucket_subject.clone(),
                 elo,
                 rung,
                 match_idx,
@@ -749,20 +848,24 @@ impl Collection {
 
         let mut questions: Vec<anki_proto::confidence::Question> = Vec::new();
         let mut used: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        'fill: for _round in 0..PER_BUCKET {
-            for pick in &picks {
-                if questions.len() >= max {
-                    break 'fill;
-                }
-                let role = role_for_slot(questions.len());
-                let target = target_band_for_role(pick.rung, role);
-                if let Some((idx, q)) =
-                    choose_question(&bank, &pick.match_idx, target, &q_seen, &used)
-                {
-                    used.insert(stable_id(idx, q));
-                    questions.push(to_proto_question(idx, q, &pick.bucket_key));
-                }
-            }
+        let focus = normalize_topic(&input.focus_subject);
+        let focus_ratio = input.focus_ratio.clamp(0.0, 1.0);
+        if !focus.is_empty() && focus_ratio > 0.0 {
+            // Daily-plan focus: fill ~focus_ratio of the test from the focus
+            // subject's buckets (weakest-first => weak subtopics get more), then
+            // review from the rest, then top up. Difficulty stays rung-matched
+            // per bucket via fill_from.
+            let focus_target = (((max as f64) * focus_ratio).round() as usize).clamp(1, max);
+            let focus_picks: Vec<&BucketPick> = picks.iter().filter(|p| p.subject == focus).collect();
+            let review_picks: Vec<&BucketPick> = picks.iter().filter(|p| p.subject != focus).collect();
+            let all_picks: Vec<&BucketPick> = picks.iter().collect();
+            fill_from(&focus_picks, focus_target, &bank, &q_seen, &mut questions, &mut used);
+            fill_from(&review_picks, max, &bank, &q_seen, &mut questions, &mut used);
+            fill_from(&focus_picks, max, &bank, &q_seen, &mut questions, &mut used);
+            fill_from(&all_picks, max, &bank, &q_seen, &mut questions, &mut used);
+        } else {
+            let all_picks: Vec<&BucketPick> = picks.iter().collect();
+            fill_from(&all_picks, max, &bank, &q_seen, &mut questions, &mut used);
         }
 
         if questions.is_empty() {
@@ -923,7 +1026,10 @@ impl Collection {
         let mut set = std::collections::HashSet::new();
         for tags in rows {
             if let Some(tag) = first_hierarchical_tag(&tags) {
-                set.insert(format!("tag:{tag}"));
+                let key = super::cars_bucket_for_tag(&tag)
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("tag:{tag}"));
+                set.insert(key);
             }
         }
         Ok(set)
@@ -940,7 +1046,6 @@ impl Collection {
         use std::collections::BTreeMap;
 
         use super::first_hierarchical_tag;
-        use super::split_hierarchy;
 
         let mut stmt = self
             .storage
@@ -954,17 +1059,27 @@ impl Collection {
         let mut map: BTreeMap<String, ConceptBucketRef> = BTreeMap::new();
         for tags in tag_rows {
             if let Some(tag) = first_hierarchical_tag(&tags) {
-                let key = format!("tag:{tag}");
-                map.entry(key.clone()).or_insert_with(|| {
-                    let (subject, topic, subconcept) = split_hierarchy(&tag);
-                    ConceptBucketRef {
-                        key,
-                        subject,
-                        topic,
-                        subconcept,
-                    }
+                // CARS cards collapse onto their cars:X skill bucket (unified with
+                // CARS questions); other tags are normal tag buckets.
+                let (key, _topic_key, subject, topic, subconcept) =
+                    super::resolve_card_bucket(&tag);
+                map.entry(key.clone()).or_insert(ConceptBucketRef {
+                    key,
+                    subject,
+                    topic,
+                    subconcept,
                 });
             }
+        }
+        // CARS skill buckets are always offered even before any CARS flashcards
+        // exist, so CARS questions are available from the start.
+        for (key, name) in super::CARS_SUBTOPICS {
+            map.entry(key.to_string()).or_insert_with(|| ConceptBucketRef {
+                key: key.to_string(),
+                subject: super::CARS_SUBJECT.to_string(),
+                topic: super::CARS_TOPIC.to_string(),
+                subconcept: name.to_string(),
+            });
         }
         Ok(map.into_values().collect())
     }
@@ -996,9 +1111,36 @@ fn seed_matches_bucket(
 /// A studied, eligible bucket during test generation.
 struct BucketPick {
     bucket_key: String,
+    /// Normalized subject (for daily-plan focus matching).
+    subject: String,
     elo: f64,
     rung: u32,
     match_idx: Vec<usize>,
+}
+
+/// Round-robin fill `questions` from `picks` (weakest-first order preserved) up
+/// to `cap` total, choosing each item at its bucket's rung-matched difficulty.
+fn fill_from(
+    picks: &[&BucketPick],
+    cap: usize,
+    bank: &[SeedQuestion],
+    q_seen: &std::collections::HashMap<i64, i64>,
+    questions: &mut Vec<anki_proto::confidence::Question>,
+    used: &mut std::collections::HashSet<i64>,
+) {
+    for _round in 0..PER_BUCKET {
+        for pick in picks {
+            if questions.len() >= cap {
+                return;
+            }
+            let role = role_for_slot(questions.len());
+            let target = target_band_for_role(pick.rung, role);
+            if let Some((idx, q)) = choose_question(bank, &pick.match_idx, target, q_seen, used) {
+                used.insert(stable_id(idx, q));
+                questions.push(to_proto_question(idx, q, &pick.bucket_key));
+            }
+        }
+    }
 }
 
 /// Ladder role for a test slot: Core (current rung), Stretch (rung+1 preview),
@@ -1075,8 +1217,22 @@ fn to_proto_question(
     use anki_proto::confidence::Question;
     use anki_proto::confidence::QuestionConcept;
 
-    let (subject, topic, subconcept) =
-        super::split_hierarchy(bucket_key.strip_prefix("tag:").unwrap_or(bucket_key));
+    let (subject, topic, subconcept) = if super::is_cars_bucket(bucket_key) {
+        // CARS keys ("cars:foundations") aren't hierarchical tags; map to the
+        // CARS subject/topic + the sub-concept display name.
+        let sub = super::CARS_SUBTOPICS
+            .iter()
+            .find(|(k, _)| *k == bucket_key)
+            .map(|(_, name)| name.to_string())
+            .unwrap_or_default();
+        (
+            super::CARS_SUBJECT.to_string(),
+            super::CARS_TOPIC.to_string(),
+            sub,
+        )
+    } else {
+        super::split_hierarchy(bucket_key.strip_prefix("tag:").unwrap_or(bucket_key))
+    };
     Question {
         id: stable_id(idx, q),
         bucket: bucket_key.to_string(),
@@ -1105,6 +1261,7 @@ fn to_proto_question(
         image: String::new(),
         skill: seed_skill(q),
         k_options: q.choices.len() as u32,
+        source: q.source.clone(),
     }
 }
 
@@ -1355,6 +1512,7 @@ mod test {
             skill: String::new(),
             skill_demand: 0.0,
             concepts: vec![],
+            source: String::new(),
         };
         let n = normalize_topic;
         assert!(seed_matches_bucket(&q, &n("Behavioral"), &n("Development"), &n("Development")));
@@ -1407,10 +1565,13 @@ mod test {
         let test = col
             .generate_proficiency_test_inner(anki_proto::confidence::GenerateTestRequest {
                 max_questions: 10,
+                focus_subject: String::new(),
+                focus_ratio: 0.0,
             })
             .unwrap();
         assert!(!test.questions.is_empty(), "bank should match: {}", test.reason);
-        assert!(test.questions.iter().all(|q| q.bucket.starts_with("tag:")
+        assert!(test.questions.iter().all(|q| (q.bucket.starts_with("tag:")
+            || q.bucket.starts_with("cars:"))
             && !q.choices.is_empty()
             && q.target_elo > 0.0
             && q.k_options >= 2
@@ -1427,10 +1588,18 @@ mod test {
         let test = col
             .generate_proficiency_test_inner(anki_proto::confidence::GenerateTestRequest {
                 max_questions: 20,
+                focus_subject: String::new(),
+                focus_ratio: 0.0,
             })
             .unwrap();
         assert!(!test.questions.is_empty(), "{}", test.reason);
-        assert!(test.questions.iter().all(|q| q.topic == "Enzymes"));
+        // CARS is always eligible (no flashcards); every OTHER question must be
+        // from the one reviewed content concept (Enzymes), not Optics.
+        assert!(test
+            .questions
+            .iter()
+            .filter(|q| q.subject != "CARS")
+            .all(|q| q.topic == "Enzymes"));
     }
 
     #[test]
@@ -1463,9 +1632,12 @@ mod test {
         let test = col
             .generate_proficiency_test_inner(anki_proto::confidence::GenerateTestRequest {
                 max_questions: 5,
+                focus_subject: String::new(),
+                focus_ratio: 0.0,
             })
             .unwrap();
-        assert!(test.questions.is_empty());
-        assert!(!test.reason.is_empty());
+        // CARS needs no flashcards, so it is always available even for an empty
+        // collection; content concepts still require study, so only CARS shows.
+        assert!(test.questions.iter().all(|q| q.subject == "CARS"));
     }
 }
